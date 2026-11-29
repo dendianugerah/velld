@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/dendianugerah/velld/internal/sqlite"
 )
 
 func decodeConnectionRequest(r *http.Request) (ConnectionConfig, error) {
@@ -26,7 +28,25 @@ func decodeConnectionRequest(r *http.Request) (ConnectionConfig, error) {
 }
 
 func applyConnectionURL(config *ConnectionConfig, raw string) error {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	lower := strings.ToLower(trimmed)
+	isSQLiteURL := strings.HasPrefix(lower, "sqlite://") || strings.HasPrefix(lower, "sqlite3://") || strings.HasPrefix(lower, "file:") || strings.HasPrefix(trimmed, "/")
+	if config.Type == "sqlite" || isSQLiteURL {
+		if config.Type != "" && config.Type != "sqlite" {
+			return fmt.Errorf("The URL does not match the selected database engine.")
+		}
+		if strings.Contains(trimmed, "://") && !strings.HasPrefix(lower, "sqlite://") && !strings.HasPrefix(lower, "sqlite3://") && !strings.HasPrefix(lower, "file://") {
+			return fmt.Errorf("The URL does not match the selected database engine.")
+		}
+		path, err := sqlite.NormalizePath(trimmed)
+		if err != nil {
+			return err
+		}
+		config.Type, config.Database, config.Host, config.Port, config.SSL = "sqlite", path, path, 0, false
+		config.Username, config.Password, config.MongoAuthSource = "", "", ""
+		return nil
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil || u.Hostname() == "" || strings.Contains(u.Hostname(), ",") || u.Fragment != "" {
 		return fmt.Errorf("Enter a valid connection URL with one host.")
 	}

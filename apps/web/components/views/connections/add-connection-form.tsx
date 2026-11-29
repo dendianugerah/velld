@@ -18,7 +18,7 @@ import { connectionError } from "@/lib/connection-form";
 import { typeLabels, type DatabaseType } from "@/types/base";
 import { ConnectionForm } from "./connection-form";
 
-const placeholders = {
+const placeholders: Partial<Record<DatabaseType, string>> = {
   postgresql: "postgresql://user:password@host/database",
   mysql: "mysql://user:password@host/database",
   mongodb: "mongodb://user:password@host/database",
@@ -40,10 +40,11 @@ export function AddConnectionForm({
   const [tested, setTested] = useState(false);
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
+  const isSQLite = engine === "sqlite";
   const discovery = useQuery({
     queryKey: ["docker-databases"],
     queryFn: discoverDockerDatabases,
-    enabled: method === "docker" && engine !== "d1",
+    enabled: method === "docker" && engine !== "d1" && !isSQLite,
     retry: false,
   });
   const containers =
@@ -51,10 +52,18 @@ export function AddConnectionForm({
   const container = containers.find((item) => item.id === containerId);
   const ready =
     !!name.trim() &&
-    (method === "url" ? !!url.trim() : !!container && !!database.trim());
+    (isSQLite
+      ? !!url.trim()
+      : method === "url"
+        ? !!url.trim()
+        : !!container && !!database.trim());
   const action = useMutation({
     mutationFn: async (save: boolean) => {
-      if (method === "docker") {
+      if (isSQLite) {
+        const input = { name: name.trim(), type: "sqlite" as const, connection_url: url.trim() };
+        if (save) return (await saveConnection(input)).id;
+        await testConnection(input);
+      } else if (method === "docker") {
         const input = { name: name.trim(), database: database.trim() };
         if (save) return (await importDockerDatabase(containerId, input)).id;
         await testDockerDatabase(containerId, input);
@@ -118,7 +127,7 @@ export function AddConnectionForm({
           )}
         </Select>
       </FormField>
-      {engine !== "d1" && (
+      {engine !== "d1" && !isSQLite && (
         <fieldset disabled={action.isPending}>
           <SegmentedControl
             label="Connection method"
@@ -135,7 +144,7 @@ export function AddConnectionForm({
           />
         </fieldset>
       )}
-      {engine === "d1" || method === "manual" ? (
+      {engine === "d1" || (!isSQLite && method === "manual") ? (
         <ConnectionForm
           key={engine}
           initialType={engine}
@@ -152,7 +161,7 @@ export function AddConnectionForm({
         >
           <LayerCard className="rounded-lg p-5 shadow-none sm:p-6">
             <fieldset disabled={action.isPending} className="min-w-0 space-y-5">
-              {method === "docker" && (
+              {!isSQLite && method === "docker" && (
                 <FormField id="add-container" label="Docker container">
                   <div className="flex gap-2">
                     <Select
@@ -217,7 +226,23 @@ export function AddConnectionForm({
                   }}
                 />
               </FormField>
-              {method === "url" ? (
+              {isSQLite ? (
+                <FormField id="add-sqlite-path" label="File path">
+                  <FormInput
+                    id="add-sqlite-path"
+                    aria-label="File path"
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="/path/to/database.db"
+                    value={url}
+                    onChange={(event) => {
+                      changed();
+                      setUrl(event.target.value);
+                    }}
+                  />
+                </FormField>
+              ) : method === "url" ? (
                 <FormField id="add-url" label="Connection URL">
                   <FormInput
                     id="add-url"

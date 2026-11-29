@@ -138,6 +138,9 @@ func (s *BackupService) runRestoreCheck(backup *Backup, conn *connection.StoredC
 	if conn.Type == "d1" {
 		return s.runD1RestoreCheck(ctx, backup, conn)
 	}
+	if conn.Type == "sqlite" {
+		return s.runSQLiteRestoreCheck(ctx, backup, conn)
+	}
 	if _, ok := restoreTools[conn.Type]; !ok {
 		return VerificationSkipped, fmt.Sprintf("Restore checks are not supported for %s", conn.Type)
 	}

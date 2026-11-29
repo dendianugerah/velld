@@ -65,11 +65,12 @@ export function HistoryFilters({
           <Select.Option value="pending">Pending</Select.Option>
         </Select>
 
-        <Select aria-label="Filter by database engine" value={databaseType} onValueChange={value => { if (value) onDatabaseTypeChange(value); }} items={{ all: "All engines", mysql: "MySQL", postgresql: "PostgreSQL", mongodb: "MongoDB", d1: "Cloudflare D1", mariadb: "MariaDB", redis: "Redis" }} className="w-full sm:w-[140px]">
+        <Select aria-label="Filter by database engine" value={databaseType} onValueChange={value => { if (value) onDatabaseTypeChange(value); }} items={{ all: "All engines", mysql: "MySQL", postgresql: "PostgreSQL", mongodb: "MongoDB", sqlite: "SQLite", d1: "Cloudflare D1", mariadb: "MariaDB", redis: "Redis" }} className="w-full sm:w-[140px]">
           <Select.Option value="all">All engines</Select.Option>
           <Select.Option value="mysql">MySQL</Select.Option>
           <Select.Option value="postgresql">PostgreSQL</Select.Option>
           <Select.Option value="mongodb">MongoDB</Select.Option>
+          <Select.Option value="sqlite">SQLite</Select.Option>
           <Select.Option value="d1">Cloudflare D1</Select.Option>
           <Select.Option value="mariadb">MariaDB</Select.Option>
           <Select.Option value="redis">Redis</Select.Option>

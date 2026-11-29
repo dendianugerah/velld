@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectionFormValues, d1ConnectionPayload, parseConnectionUrl } from "./connection-form";
+import { connectionFormValues, d1ConnectionPayload, parseConnectionUrl, sqliteConnectionPayload } from "./connection-form";
 
 describe("connection URL submission", () => {
   test("returns decoded PostgreSQL credentials and TLS preference for the current submission", () => {
@@ -28,4 +28,12 @@ test("D1 submissions exclude SQL credentials, and editing does not require the s
   expect(payload.ssh_private_key).toBeUndefined();
   expect(payload.d1_api_token).toBeUndefined();
   expect(d1ConnectionPayload({ ...values, d1_api_token: " new-token " }).d1_api_token).toBe("new-token");
+});
+
+test("SQLite submissions send only the file path without network or SSH fields", () => {
+  const values = connectionFormValues({ type: "sqlite", name: " Local app ", host: "/data/app.db", database_name: " /data/app.db " });
+  const payload = sqliteConnectionPayload({ ...values, username: "root", password: "secret", ssh_enabled: true });
+  expect(payload).toEqual({
+    name: "Local app", type: "sqlite", host: "/data/app.db", port: 0, username: "", password: "", database: "/data/app.db", ssl: false, ssh_enabled: false,
+  });
 });

@@ -1,7 +1,7 @@
 import type { Connection, ConnectionForm } from "@/types/connection";
 import type { DatabaseType } from "@/types/base";
 
-export const connectionPorts: Record<DatabaseType, number> = { postgresql: 5432, mysql: 3306, mongodb: 27017, d1: 443 };
+export const connectionPorts: Record<DatabaseType, number> = { postgresql: 5432, mysql: 3306, mongodb: 27017, sqlite: 0, d1: 443 };
 
 export function connectionFormValues(connection?: Connection): ConnectionForm {
   return {
@@ -13,6 +13,13 @@ export function connectionFormValues(connection?: Connection): ConnectionForm {
     ssh_host: connection?.ssh_host ?? "", ssh_port: connection?.ssh_port || 22,
     ssh_username: connection?.ssh_username ?? "", ssh_password: connection?.ssh_password ?? "",
     ssh_private_key: connection?.ssh_private_key ?? "",
+  };
+}
+
+export function sqliteConnectionPayload(values: ConnectionForm): ConnectionForm {
+  const path = values.database.trim();
+  return {
+    name: values.name.trim(), type: "sqlite", host: path, port: 0, username: "", password: "", database: path, ssl: false, ssh_enabled: false,
   };
 }
 

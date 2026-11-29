@@ -11,6 +11,7 @@ import (
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
+	"github.com/dendianugerah/velld/internal/sqlite"
 )
 
 type RestoreRequest struct {
@@ -61,6 +62,9 @@ func (s *BackupService) restoreFile(ctx context.Context, conn *connection.Stored
 }
 
 func (s *BackupService) executeRestore(ctx context.Context, conn *connection.StoredConnection, filePath string, collectPostgresDiagnostics bool) ([]byte, error) {
+	if conn.Type == "sqlite" {
+		return nil, sqlite.Restore(ctx, filePath, conn.DatabaseName)
+	}
 	if err := s.verifyRestoreTools(conn.Type); err != nil {
 		return nil, err
 	}

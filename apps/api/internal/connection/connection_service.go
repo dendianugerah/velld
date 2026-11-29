@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dendianugerah/velld/internal/d1"
+	"github.com/dendianugerah/velld/internal/sqlite"
 	"github.com/google/uuid"
 )
 
@@ -23,7 +24,7 @@ func NewConnectionService(repo *ConnectionRepository, manager *ConnectionManager
 }
 
 func (s *ConnectionService) TestConnection(config ConnectionConfig) (bool, error) {
-	if config.Type == "d1" {
+	if config.Type == "d1" || config.Type == "sqlite" {
 		normalizeConnection(&config)
 		_, err := s.checkConnection(config)
 		return err == nil, err
@@ -43,6 +44,11 @@ func (s *ConnectionService) checkConnection(config ConnectionConfig) (int64, err
 			AccountID: config.D1AccountID, DatabaseID: config.D1DatabaseID, APIToken: config.D1APIToken,
 		})
 	}
+	if config.Type == "sqlite" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return sqlite.ValidateFile(ctx, config.Database)
+	}
 	if err := s.manager.Connect(config); err != nil {
 		return 0, err
 	}
@@ -52,6 +58,21 @@ func (s *ConnectionService) checkConnection(config ConnectionConfig) (int64, err
 }
 
 func normalizeConnection(config *ConnectionConfig) {
+	if config.Type == "sqlite" {
+		path := strings.TrimSpace(config.Database)
+		if path == "" {
+			path = strings.TrimSpace(config.Host)
+		}
+		if normalized, err := sqlite.NormalizePath(path); err == nil {
+			path = normalized
+		}
+		config.Database, config.Host, config.Port, config.SSL = path, path, 0, false
+		config.Username, config.Password, config.MongoAuthSource = "", "", ""
+		config.D1AccountID, config.D1DatabaseID, config.D1APIToken = "", "", ""
+		config.SSHEnabled, config.SSHPort = false, 0
+		config.SSHHost, config.SSHUsername, config.SSHPassword, config.SSHPrivateKey = "", "", "", ""
+		return
+	}
 	if config.Type != "d1" {
 		config.D1AccountID, config.D1DatabaseID, config.D1APIToken = "", "", ""
 		return
@@ -134,6 +155,14 @@ func (s *ConnectionService) UpdateConnection(config ConnectionConfig, userID uui
 			config.D1APIToken = existingConn.D1APIToken
 		}
 	}
+	if existingConn.Type == "sqlite" || config.Type == "sqlite" {
+		if existingConn.UserID != userID {
+			return nil, fmt.Errorf("connection not found")
+		}
+		if existingConn.Type != config.Type {
+			return nil, fmt.Errorf("cannot change the engine of a SQLite connection")
+		}
+	}
 	normalizeConnection(&config)
 	dbSize, err := s.checkConnection(config)
 	if err != nil {
@@ -202,7 +231,7 @@ func (s *ConnectionService) DiscoverDatabases(id string) ([]string, error) {
 		return nil, fmt.Errorf("failed to get connection: %w", err)
 	}
 
-	if conn.Type == "d1" {
+	if conn.Type == "d1" || conn.Type == "sqlite" {
 		return []string{}, nil
 	}
 	config := ConnectionConfig{

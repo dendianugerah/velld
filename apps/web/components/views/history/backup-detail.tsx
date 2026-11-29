@@ -20,6 +20,7 @@ import { BranchPanel } from "./branch-panel";
 import { SchemaDiffPanel } from "./schema-diff-panel";
 import { PG18Rehearsal } from "./pg18-rehearsal";
 import { cn } from "@/lib/utils";
+import { typeLabels, type DatabaseType } from "@/types/base";
 import { recoveryError } from "./recovery-error";
 
 const dateLabel = (date?: string | null) => date ? new Date(date).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) : "—";
@@ -65,7 +66,7 @@ export function BackupDetail({id}: {id: string}) {
   return <div>
     <Link href={back} className="mb-5 inline-flex items-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground"><ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />Backup history</Link>
     <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-      <div className="min-w-0"><h1 className="break-words text-2xl font-semibold tracking-[-0.035em]">{backup.database_name || backup.connection_name || "Backup"}</h1><p className="mt-1.5 break-words text-xs text-muted-foreground">{[backup.database_name && backup.connection_name !== backup.database_name ? backup.connection_name : "", isD1 ? "Cloudflare D1" : backup.database_type, dateLabel(backup.created_at)].filter(Boolean).join(" · ")}</p></div>
+      <div className="min-w-0"><h1 className="break-words text-2xl font-semibold tracking-[-0.035em]">{backup.database_name || backup.connection_name || "Backup"}</h1><p className="mt-1.5 break-words text-xs text-muted-foreground">{[backup.database_name && backup.connection_name !== backup.database_name ? backup.connection_name : "", typeLabels[backup.database_type as DatabaseType] ?? backup.database_type, dateLabel(backup.created_at)].filter(Boolean).join(" · ")}</p></div>
       {complete && <KumoButton variant="secondary" disabled={isDownloading} onClick={() => downloadBackupFile(backup)}><Download aria-hidden="true" className="h-4 w-4" />{isDownloading ? "Downloading…" : "Download backup"}</KumoButton>}
     </div>
     {result.isError && <p role="alert" className="mb-4 text-xs text-destructive">Couldn’t refresh. <button className="underline" onClick={() => result.refetch()}>Try again</button></p>}

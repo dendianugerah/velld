@@ -97,7 +97,7 @@ func (s *BackupService) CreateBackup(connectionID string) (*Backup, error) {
 	}
 
 	// Check if multi-database backup is needed
-	if conn.Type != "d1" && len(conn.SelectedDatabases) > 0 {
+	if conn.Type != "d1" && conn.Type != "sqlite" && len(conn.SelectedDatabases) > 0 {
 		// Create backups for all selected databases
 		return s.createMultiDatabaseBackup(conn)
 	}
@@ -245,6 +245,9 @@ func (s *BackupService) createSingleDatabaseBackup(conn *connection.StoredConnec
 	}
 
 	if err := s.runDump(conn, backupPath); err != nil {
+		if conn.Type == "sqlite" {
+			return nil, fmt.Errorf("backup failed for sqlite database '%s': %w", dbName, err)
+		}
 		return nil, fmt.Errorf("backup failed for %s database '%s' on %s:%d: %w",
 			conn.Type, dbName, conn.Host, conn.Port, err)
 	}
@@ -277,6 +280,8 @@ func (s *BackupService) runDump(conn *connection.StoredConnection, path string) 
 	switch conn.Type {
 	case "d1":
 		return writeD1Backup(conn, path)
+	case "sqlite":
+		return writeSQLiteBackup(conn, path)
 	case "postgresql":
 		cmd = s.createPgDumpCmd(conn)
 		if cmd != nil {
@@ -310,13 +315,21 @@ func (s *BackupService) runDump(conn *connection.StoredConnection, path string) 
 
 func backupFilename(dbType, dbName, timestamp string, backupID uuid.UUID) string {
 	extension := ".sql"
+	name := dbName
 	switch dbType {
 	case "postgresql":
 		extension = ".sql.gz"
 	case "mongodb":
 		extension = ".archive"
+	case "sqlite":
+		extension = ".db"
+		base := strings.TrimSuffix(filepath.Base(dbName), filepath.Ext(dbName))
+		name = common.SanitizeConnectionName(base)
+		if name == "" {
+			name = "sqlite"
+		}
 	}
-	return dbName + "_" + timestamp + "_" + backupID.String() + extension
+	return name + "_" + timestamp + "_" + backupID.String() + extension
 }
 
 func (s *BackupService) GetBackup(id string) (*Backup, error) {

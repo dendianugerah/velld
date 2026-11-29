@@ -25,6 +25,7 @@ import {
   connectionPorts,
   d1ConnectionPayload,
   parseConnectionUrl,
+  sqliteConnectionPayload,
 } from "@/lib/connection-form";
 import { typeLabels, type DatabaseType } from "@/types/base";
 import type { Connection, ConnectionForm as Values } from "@/types/connection";
@@ -49,11 +50,17 @@ export function ConnectionForm({
   }));
   const [editMethod, setEditMethod] = useState<"manual" | "url">("manual");
   const isD1 = values.type === "d1";
-  const method = isD1 ? "manual" : editMethod;
+  const isSQLite = values.type === "sqlite";
+  const method = isD1 || isSQLite ? "manual" : editMethod;
   const engines = Object.entries(typeLabels).filter(([type]) =>
     initialType
       ? type === initialType
-      : !connection || (type === "d1") === (connection.type === "d1"),
+      : !connection ||
+        (connection.type === "d1"
+          ? type === "d1"
+          : connection.type === "sqlite"
+            ? type === "sqlite"
+            : type !== "d1" && type !== "sqlite"),
   );
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
@@ -106,6 +113,14 @@ export function ConnectionForm({
       save.mutate(d1ConnectionPayload(data));
       return;
     }
+    if (data.type === "sqlite") {
+      if (!data.name || !data.database.trim()) {
+        setError("Enter a connection name and file path.");
+        return;
+      }
+      save.mutate(sqliteConnectionPayload(data));
+      return;
+    }
     delete data.d1_account_id;
     delete data.d1_database_id;
     delete data.d1_api_token;
@@ -156,7 +171,7 @@ export function ConnectionForm({
         </div>
         <LayerCard className="rounded-lg p-5 shadow-none sm:p-6">
           <section aria-label="Connection details" className="space-y-5">
-            {connection && !isD1 && (
+            {connection && !isD1 && !isSQLite && (
               <SegmentedControl
                 label="Connection input method"
                 value={method}
@@ -212,7 +227,20 @@ export function ConnectionForm({
                     </Select>
                   </Field>
                 )}
-                {isD1 ? (
+                {isSQLite ? (
+                  <Field id="sqlite-path" label="File path">
+                    <Input
+                      id="sqlite-path"
+                      aria-label="File path"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="/path/to/database.db"
+                      value={values.database}
+                      onChange={(event) => set("database", event.target.value)}
+                    />
+                  </Field>
+                ) : isD1 ? (
                   <>
                     <Field id="d1-account-id" label="Cloudflare account ID">
                       <Input
@@ -369,7 +397,7 @@ export function ConnectionForm({
               </>
             )}
           </section>
-          {(!isD1 || method === "url") && (
+          {!isSQLite && (!isD1 || method === "url") && (
             <details
               className="group mt-6 rounded-lg border"
               open={values.ssh_enabled || undefined}

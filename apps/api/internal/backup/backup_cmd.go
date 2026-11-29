@@ -19,7 +19,7 @@ var requiredTools = map[string]string{
 }
 
 func (s *BackupService) verifyBackupTools(dbType string) error {
-	if dbType == "d1" {
+	if dbType == "d1" || dbType == "sqlite" {
 		return nil
 	}
 	if _, exists := requiredTools[dbType]; !exists {

@@ -45,8 +45,9 @@ export function ConnectionDetail({ id }: { id: string }) {
     ...list.connections?.find((value) => value.id === id),
   };
   const isD1 = connection?.type === "d1";
+  const isSQLite = connection?.type === "sqlite";
   const visibleSections = sections.filter(
-    (item) => !isD1 || item.id !== "recovery",
+    (item) => (!isD1 && !isSQLite) || item.id !== "recovery",
   );
   const section = visibleSections.some((item) => item.id === requested)
     ? requested
@@ -93,7 +94,9 @@ export function ConnectionDetail({ id }: { id: string }) {
                 </h1>
                 <p className="mt-1.5 break-all text-[13px] text-muted-foreground">
                   {typeLabels[connection.type] ?? connection.type}
-                  {!isD1 && ` · ${connection.host}:${connection.port}`}
+                  {isSQLite
+                    ? ` · ${connection.database_name || connection.host}`
+                    : !isD1 && ` · ${connection.host}:${connection.port}`}
                 </p>
               </div>
             </div>
@@ -133,7 +136,7 @@ export function ConnectionDetail({ id }: { id: string }) {
                 }
               />
             </dl>
-            {!isD1 && (
+            {!isD1 && !isSQLite && (
               <DatabaseSelection
                 key={`${id}:${JSON.stringify(connection.selected_databases)}`}
                 connection={connection}
@@ -210,7 +213,12 @@ export function ConnectionDetail({ id }: { id: string }) {
                   label="Engine"
                   value={typeLabels[connection.type] ?? connection.type}
                 />
-                {isD1 ? (
+                {isSQLite ? (
+                  <Config
+                    label="File path"
+                    value={connection.database_name || connection.host}
+                  />
+                ) : isD1 ? (
                   <>
                     <Config
                       label="Cloudflare account ID"
