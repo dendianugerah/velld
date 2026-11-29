@@ -8,6 +8,7 @@ import { ChevronRight, Download, X } from "lucide-react";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { useBackup } from "@/hooks/use-backup";
 import { useConnections } from "@/hooks/use-connections";
+import { backupDatabaseName } from "@/lib/backup-display";
 import { formatSize } from "@/lib/helper";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -59,10 +60,11 @@ export function HistoryList() {
         {isLoading ? <div className="space-y-5 p-5"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div> : error ? <div role="alert" className="space-y-3 p-6"><p className="text-sm">Couldn’t load backup history.</p><Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button></div> : backups?.length ? backups.map(backup => {
           const created = parseISO(backup.created_at);
           const filename = backup.path.split(/[\\/]/).pop() || "Backup file";
+          const connectionName = backup.database_type === "sqlite" && backup.connection_name === backup.database_name ? "SQLite" : backup.connection_name;
           const href = `/history/${backup.id}?${new URLSearchParams({from: query.toString()})}`;
           return <div key={backup.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3 border-b px-4 py-4 last:border-b-0 xl:grid-cols-[minmax(0,1fr)_94px_130px_150px] xl:items-center">
-            <div className="min-w-0"><Link href={href} className="group inline-flex max-w-full items-center gap-1.5 rounded-sm text-sm font-semibold hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="truncate">{backup.database_name || backup.connection_name || "Database backup"}</span><ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" /></Link>
-              <p className="mt-1 break-words text-xs text-muted-foreground">{backup.connection_name || backup.database_type} · <time dateTime={backup.created_at} title={format(created, "PPpp")}>{formatDistanceToNow(created, {addSuffix: true})}</time></p>
+            <div className="min-w-0"><Link href={href} className="group inline-flex max-w-full items-center gap-1.5 rounded-sm text-sm font-semibold hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="truncate">{backupDatabaseName(backup) || backup.connection_name || "Database backup"}</span><ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" /></Link>
+              <p className="mt-1 break-words text-xs text-muted-foreground">{connectionName || backup.database_type} · <time dateTime={backup.created_at} title={format(created, "PPpp")}>{formatDistanceToNow(created, {addSuffix: true})}</time></p>
             </div>
             <div className="flex flex-col items-end gap-2 xl:items-start"><span className="sr-only">Backup status: </span><BackupStatus status={backup.status} /><div className="xl:hidden"><RestoreCheckStatus status={backup.verification_status || "skipped"} /></div></div>
             <div className="hidden xl:block"><RestoreCheckStatus status={backup.verification_status || "skipped"} /></div>

@@ -7,6 +7,7 @@ import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { formatDistanceToNow, isValid, parseISO } from "date-fns";
 import { useBackup } from "@/hooks/use-backup";
 import { useConnections } from "@/hooks/use-connections";
+import { backupDatabaseName } from "@/lib/backup-display";
 import { formatSize, getScheduleFrequency } from "@/lib/helper";
 import { typeLabels } from "@/types/base";
 import { Button } from "@/components/ui/button";
@@ -201,7 +202,7 @@ export function ActivityList() {
                   >
                     <div className="min-w-0">
                       <p className="break-words text-[12px] font-medium">
-                        {backup.database_name ||
+                        {backupDatabaseName(backup) ||
                           connection?.name ||
                           "Database backup"}
                       </p>

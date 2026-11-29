@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BackupStatus, RestoreCheckStatus } from "@/components/ui/backup-status";
 import { getBackup } from "@/lib/api/backups";
 import { ApiError } from "@/lib/api-client";
+import { backupDatabaseName } from "@/lib/backup-display";
 import { formatSize } from "@/lib/helper";
 import { useBackup } from "@/hooks/use-backup";
 import { RestorePanel } from "./restore-panel";
@@ -50,7 +51,10 @@ export function BackupDetail({id}: {id: string}) {
   const view = query.get("view");
   const check = backup.verification_status;
   const objectKey = backup.s3_object_key;
+  const databaseName = backupDatabaseName(backup);
+  const connectionName = backup.database_name && backup.connection_name !== backup.database_name && backup.connection_name !== databaseName ? backup.connection_name : "";
   const fileLocations = [
+    ...(backup.database_type === "sqlite" && backup.database_name ? [["Database file", backup.database_name]] : []),
     ...(backup.path ? [["Local path", backup.path]] : []),
     ...(objectKey ? [["Object key", objectKey]] : []),
   ];
@@ -68,7 +72,7 @@ export function BackupDetail({id}: {id: string}) {
   return <div>
     <Link href={back} className="mb-5 inline-flex items-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground"><ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />Backup history</Link>
     <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-      <div className="min-w-0"><h1 className="break-words text-2xl font-semibold tracking-[-0.035em]">{backup.database_name || backup.connection_name || "Backup"}</h1><p className="mt-1.5 break-words text-xs text-muted-foreground">{[backup.database_name && backup.connection_name !== backup.database_name ? backup.connection_name : "", typeLabels[backup.database_type as DatabaseType] ?? backup.database_type, dateLabel(backup.created_at)].filter(Boolean).join(" · ")}</p></div>
+      <div className="min-w-0"><h1 className="break-words text-2xl font-semibold tracking-[-0.035em]">{databaseName || backup.connection_name || "Backup"}</h1><p className="mt-1.5 break-words text-xs text-muted-foreground">{[connectionName, typeLabels[backup.database_type as DatabaseType] ?? backup.database_type, dateLabel(backup.created_at)].filter(Boolean).join(" · ")}</p></div>
       {complete && <div className="flex shrink-0 flex-wrap items-center gap-2">
         {canRestore && <KumoButton variant="primary" aria-expanded={view === "restore"} aria-controls="restore-backup" onClick={() => changeView("restore")}>Restore</KumoButton>}
         <KumoButton variant="secondary" disabled={isDownloading} onClick={() => downloadBackupFile(backup)}><Download aria-hidden="true" className="h-4 w-4" />{isDownloading ? "Downloading…" : "Download"}</KumoButton>
