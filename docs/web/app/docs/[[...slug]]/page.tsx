@@ -1,18 +1,20 @@
 import { source } from '@/lib/source';
+import { findNeighbour, flattenTree, type PageTree } from 'fumadocs-core/server';
 import { DocsBody } from 'fumadocs-ui/page';
 import { ArrowLeft, ArrowRight, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { getMDXComponents } from '@/mdx-components';
+import type { ReactNode } from 'react';
 import styles from '../layout.module.css';
 
-const setupPages = new Set(['/docs', '/docs/installation', '/docs/databases']);
-const sidebarLinks = source.pageTree.children.filter(node => node.type === 'page');
-const guideGroups = [
-  { title: 'Get started', pages: sidebarLinks.filter(node => setupPages.has(node.url)) },
-  { title: 'Operate', pages: sidebarLinks.filter(node => !setupPages.has(node.url)) },
-];
+const guideGroups: { title: ReactNode; pages: PageTree.Item[] }[] = [];
+for (const node of source.pageTree.children) {
+  if (node.type === 'separator') guideGroups.push({ title: node.name, pages: [] });
+  else if (node.type === 'folder') guideGroups.push({ title: node.name, pages: flattenTree([node]) });
+  else guideGroups.at(-1)?.pages.push(node);
+}
 
 export default async function Page(props: {
   params: Promise<{ slug?: string[] }>;
@@ -23,14 +25,12 @@ export default async function Page(props: {
 
   const MDXContent = page.data.body;
   const sections = page.data.toc.filter(item => item.depth === 2);
-  const current = sidebarLinks.findIndex(item => item.url === page.url);
-  const previous = sidebarLinks[current - 1];
-  const next = current === -1 ? undefined : sidebarLinks[current + 1];
+  const { previous, next } = findNeighbour(source.pageTree, page.url);
   const guideNav = (
     <nav aria-label="Documentation guides" className={styles.guideNav}>
-      {guideGroups.map(group => (
-        <div key={group.title}>
-          <p className={styles.navLabel}>{group.title}</p>
+      {guideGroups.filter(group => group.pages.length > 0).map(group => (
+        <details key={group.pages[0].url} className={styles.guideGroup} open={group.pages.some(item => item.url === page.url)}>
+          <summary>{group.title}<ChevronDown size={14} aria-hidden="true" /></summary>
           <ul>
             {group.pages.map(item => (
               <li key={item.url}>
@@ -38,7 +38,7 @@ export default async function Page(props: {
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       ))}
     </nav>
   );

@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import navigation from '@/content/docs/meta.json';
+import { flattenTree } from 'fumadocs-core/server';
 import { source } from '@/lib/source';
 
 const site = 'https://velld.vercel.app';
 const intro = '# Velld\n\n> Self-hosted database backups, restore verification, and recovery.\n';
-const pages = navigation.pages.map((slug) => {
-  const page = source.getPage(slug === 'index' ? [] : [slug]);
-  if (!page) throw new Error(`Missing documentation page: ${slug}`);
+const pages = flattenTree(source.pageTree.children).map(({ url }) => {
+  const page = source.getPageByHref(url)?.page;
+  if (!page) throw new Error(`Missing documentation page: ${url}`);
   return page;
 });
 
