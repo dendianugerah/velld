@@ -207,7 +207,18 @@ export function AddConnectionForm({
                   {!discovery.isFetching && !containers.length && (
                     <p role="status" className="text-sm text-muted-foreground">
                       {discovery.isError || discovery.data?.hint
-                        ? "Docker discovery unavailable."
+                        ? <>
+                            Docker discovery unavailable.{" "}
+                            <a
+                              href="https://velld.vercel.app/docs/troubleshooting#docker-discovery-is-unavailable"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="underline"
+                            >
+                              Docker setup help
+                              <span className="sr-only"> (opens in a new tab)</span>
+                            </a>
+                          </>
                         : "No matching containers."}
                     </p>
                   )}

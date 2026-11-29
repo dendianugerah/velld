@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,21 +16,103 @@ import (
 )
 
 type dockerDiscovery struct {
-	client       *http.Client
+	clients      []*http.Client
 	selfHostname string
 }
 
-func newDockerDiscovery(socket, selfHostname string) *dockerDiscovery {
+func dockerSocketPaths() []string {
+	var paths []string
+	home, _ := os.UserHomeDir()
+	paths = appendDockerSocket(paths, os.Getenv("DOCKER_HOST"))
+	paths = appendDockerSocket(paths, dockerContextHost(home))
+	paths = append(paths, "/var/run/docker.sock")
+	if home != "" {
+		paths = append(paths,
+			filepath.Join(home, ".docker", "run", "docker.sock"),
+			filepath.Join(home, ".docker", "desktop", "docker.sock"),
+			filepath.Join(home, ".orbstack", "run", "docker.sock"),
+			filepath.Join(home, ".colima", "default", "docker.sock"),
+			filepath.Join(home, ".colima", "docker.sock"),
+			filepath.Join(home, ".rd", "docker.sock"),
+		)
+	}
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+		paths = append(paths, filepath.Join(runtimeDir, "podman", "podman.sock"))
+	}
+	paths = append(paths, "/run/podman/podman.sock")
+	if home != "" {
+		machine := filepath.Join(home, ".local", "share", "containers", "podman", "machine")
+		paths = append(paths,
+			filepath.Join(machine, "podman.sock"),
+			filepath.Join(machine, "podman-machine-default", "podman.sock"),
+			filepath.Join(home, ".lima", "default", "sock", "docker.sock"),
+		)
+	}
+	if uid := os.Getuid(); uid >= 0 {
+		paths = append(paths, filepath.Join("/run/user", strconv.Itoa(uid), "docker.sock"))
+	}
+	seen := make(map[string]bool, len(paths))
+	unique := paths[:0]
+	for _, path := range paths {
+		if !seen[path] {
+			unique = append(unique, path)
+			seen[path] = true
+		}
+	}
+	return unique
+}
+
+func appendDockerSocket(paths []string, host string) []string {
+	if socket, ok := strings.CutPrefix(host, "unix://"); ok && socket != "" {
+		return append(paths, socket)
+	}
+	return paths
+}
+
+func dockerContextHost(home string) string {
+	dir := os.Getenv("DOCKER_CONFIG")
+	if dir == "" {
+		if home == "" {
+			return ""
+		}
+		dir = filepath.Join(home, ".docker")
+	}
+	name := os.Getenv("DOCKER_CONTEXT")
+	if name == "" {
+		var config struct{ CurrentContext string }
+		if data, err := os.ReadFile(filepath.Join(dir, "config.json")); err != nil || json.Unmarshal(data, &config) != nil {
+			return ""
+		}
+		name = config.CurrentContext
+	}
+	if name == "" || name == "default" {
+		return ""
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "contexts", "meta", "*", "meta.json"))
+	for _, file := range files {
+		var meta struct {
+			Name      string
+			Endpoints map[string]struct{ Host string }
+		}
+		if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &meta) == nil && meta.Name == name {
+			return meta.Endpoints["docker"].Host
+		}
+	}
+	return ""
+}
+
+func newDockerDiscovery(sockets []string, selfHostname string) *dockerDiscovery {
 	dialer := &net.Dialer{}
-	return &dockerDiscovery{
-		selfHostname: selfHostname,
-		client: &http.Client{
+	d := &dockerDiscovery{selfHostname: selfHostname}
+	for _, socket := range sockets {
+		d.clients = append(d.clients, &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dialer.DialContext(ctx, "unix", socket)
 			}},
-		},
+		})
 	}
+	return d
 }
 
 type dockerContainer struct {
@@ -201,12 +286,12 @@ func dockerEndpoints(container dockerInspect, name string, port int, ownNetworks
 	return endpoints
 }
 
-func (d *dockerDiscovery) get(ctx context.Context, path string, dest any) (bool, error) {
+func getDocker(ctx context.Context, client *http.Client, path string, dest any) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
 	if err != nil {
 		return false, err
 	}
-	resp, err := d.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return false, err
 	}
@@ -220,18 +305,44 @@ func (d *dockerDiscovery) get(ctx context.Context, path string, dest any) (bool,
 	return true, json.NewDecoder(resp.Body).Decode(dest)
 }
 
+func pingDockerSocket(ctx context.Context, client *http.Client) bool {
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16))
+	return err == nil && resp.StatusCode == http.StatusOK && strings.TrimSpace(string(body)) == "OK"
+}
+
 func (d *dockerDiscovery) scan(ctx context.Context) ([]dockerCandidate, string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	candidates := []dockerCandidate{}
+	var client *http.Client
+	for _, socketClient := range d.clients {
+		if pingDockerSocket(ctx, socketClient) {
+			client = socketClient
+			break
+		}
+	}
+	if client == nil {
+		return candidates, "Docker is unavailable. Set DOCKER_HOST to a Unix socket or check that the API can access /var/run/docker.sock."
+	}
 	var containers []dockerContainer
-	if found, err := d.get(ctx, "/containers/json", &containers); err != nil || !found {
-		return candidates, "Docker is unavailable. Check that the API can access /var/run/docker.sock."
+	if found, err := getDocker(ctx, client, "/containers/json", &containers); err != nil || !found {
+		return candidates, "Could not list Docker containers."
 	}
 
 	var self dockerInspect
 	if d.selfHostname != "" {
-		if _, err := d.get(ctx, "/containers/"+d.selfHostname+"/json", &self); err != nil {
+		if _, err := getDocker(ctx, client, "/containers/"+d.selfHostname+"/json", &self); err != nil {
 			return candidates, "Could not read the API container's Docker networks."
 		}
 	}
@@ -241,7 +352,7 @@ func (d *dockerDiscovery) scan(ctx context.Context) ([]dockerCandidate, string) 
 			continue
 		}
 		var details dockerInspect
-		found, err := d.get(ctx, "/containers/"+container.ID+"/json", &details)
+		found, err := getDocker(ctx, client, "/containers/"+container.ID+"/json", &details)
 		if err != nil {
 			hint = "Some Docker containers could not be inspected."
 			continue

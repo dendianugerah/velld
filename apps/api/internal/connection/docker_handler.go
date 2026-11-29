@@ -29,7 +29,7 @@ func NewDockerDiscoveryHandler(repo *ConnectionRepository, adminID uuid.UUID, sc
 		hostname, _ = os.Hostname()
 	}
 	return &DockerDiscoveryHandler{
-		discovery: newDockerDiscovery("/var/run/docker.sock", hostname),
+		discovery: newDockerDiscovery(dockerSocketPaths(), hostname),
 		repo:      repo,
 		adminID:   adminID,
 		schedule:  schedule,

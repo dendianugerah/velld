@@ -3,7 +3,12 @@ package connection
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -122,9 +127,117 @@ func TestDockerConnectionNetworkAndDuplicate(t *testing.T) {
 }
 
 func TestDockerScanMissingSocket(t *testing.T) {
-	discovery := newDockerDiscovery(filepath.Join(t.TempDir(), "docker.sock"), "")
+	discovery := newDockerDiscovery([]string{filepath.Join(t.TempDir(), "docker.sock")}, "")
 	candidates, hint := discovery.scan(context.Background())
 	if len(candidates) != 0 || !strings.Contains(hint, "/var/run/docker.sock") {
 		t.Fatalf("expected empty results and a socket hint, got %d and %q", len(candidates), hint)
+	}
+}
+
+func TestDockerSocketPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DOCKER_CONFIG", "")
+	t.Setenv("DOCKER_CONTEXT", "")
+	runtimeDir := filepath.Join(home, "runtime")
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	override := filepath.Join(home, "override.sock")
+	defaults := []string{
+		"/var/run/docker.sock",
+		filepath.Join(home, ".docker/run/docker.sock"),
+		filepath.Join(home, ".docker/desktop/docker.sock"),
+		filepath.Join(home, ".orbstack/run/docker.sock"),
+		filepath.Join(home, ".colima/default/docker.sock"),
+		filepath.Join(home, ".colima/docker.sock"),
+		filepath.Join(home, ".rd/docker.sock"),
+		filepath.Join(runtimeDir, "podman/podman.sock"),
+		"/run/podman/podman.sock",
+		filepath.Join(home, ".local/share/containers/podman/machine/podman.sock"),
+		filepath.Join(home, ".local/share/containers/podman/machine/podman-machine-default/podman.sock"),
+		filepath.Join(home, ".lima/default/sock/docker.sock"),
+		filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "docker.sock"),
+	}
+	for _, host := range []string{"unix://" + override, "tcp://localhost:2375", "unix://", ""} {
+		t.Setenv("DOCKER_HOST", host)
+		want := defaults
+		if host == "unix://"+override {
+			want = append([]string{override}, defaults...)
+		}
+		if got := dockerSocketPaths(); !slices.Equal(got, want) {
+			t.Errorf("DOCKER_HOST=%q: paths = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestDockerSocketContext(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_CONFIG", "")
+	t.Setenv("DOCKER_HOST", "unix:///custom/docker.sock")
+	dir := filepath.Join(home, ".docker")
+	write := func(path, data string) {
+		path = filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.json", `{"currentContext":"custom"}`)
+	write("contexts/meta/a/meta.json", `{"Name":"remote","Endpoints":{"docker":{"Host":"ssh://remote"}}}`)
+	write("contexts/meta/b/meta.json", `{"Name":"custom","Endpoints":{"docker":{"Host":"unix:///context/docker.sock"}}}`)
+	if got := dockerSocketPaths(); !slices.Equal(got[:3], []string{"/custom/docker.sock", "/context/docker.sock", "/var/run/docker.sock"}) {
+		t.Fatalf("incorrect socket precedence: %v", got)
+	}
+	t.Setenv("DOCKER_CONTEXT", "remote")
+	if got := dockerSocketPaths(); !slices.Equal(got[:2], []string{"/custom/docker.sock", "/var/run/docker.sock"}) {
+		t.Fatalf("non-Unix context should be ignored: %v", got)
+	}
+}
+
+func TestDockerSocketFallback(t *testing.T) {
+	dir := t.TempDir()
+	start := func(name string, handler http.HandlerFunc) string {
+		socket := filepath.Join(dir, name)
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &http.Server{Handler: handler}
+		t.Cleanup(func() {
+			_ = server.Close()
+			_ = listener.Close()
+		})
+		go server.Serve(listener)
+		return socket
+	}
+	notDocker := start("other.sock", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not Docker"))
+	})
+	first := start("first.sock", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			_, _ = w.Write([]byte("OK"))
+		case "/containers/json":
+			_, _ = w.Write([]byte(`[{"Id":"abc","Image":"postgres:16"}]`))
+		case "/containers/abc/json":
+			_, _ = w.Write([]byte(`{"Name":"/first","Config":{"Image":"postgres:16"},"State":{"Running":true},"HostConfig":{"NetworkMode":"host"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	last := start("last.sock", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_ping" {
+			_, _ = w.Write([]byte("OK"))
+		} else {
+			_, _ = w.Write([]byte("[]"))
+		}
+	})
+	discovery := newDockerDiscovery([]string{filepath.Join(dir, "missing.sock"), notDocker, first, last}, "")
+	candidates, hint := discovery.scan(context.Background())
+	if hint != "" || len(candidates) != 1 || candidates[0].Name != "first" {
+		t.Fatalf("expected one database on the first Docker socket, got %d candidates and hint %q", len(candidates), hint)
 	}
 }

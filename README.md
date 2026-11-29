@@ -60,6 +60,8 @@ docker compose -f docker-compose.prebuilt.yml -f docker-compose.discovery.yml up
 
 For source builds, replace the first file with `docker-compose.yml` and add `--build`. Keep the same file flags for subsequent commands. The socket gives Velld control of the Docker daemon, even with a read-only bind mount.
 
+See [Docker setup help](https://velld.vercel.app/docs/troubleshooting#docker-discovery-is-unavailable) for local development and runtimes such as OrbStack, Colima, or Podman.
+
 ## First backup
 
 1. Open **Connections → Add connection**. Use **Details**, **Connection URL**, or **Docker**.

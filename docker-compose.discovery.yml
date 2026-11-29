@@ -2,7 +2,7 @@ services:
   api:
     volumes:
       - type: bind
-        source: /var/run/docker.sock
+        source: ${VELLD_DOCKER_SOCKET:-/var/run/docker.sock}
         target: /var/run/docker.sock
         read_only: true
         bind:

@@ -15,9 +15,12 @@ Use your own Compose file flags if they differ. For secret errors, replace place
 
 If the UI opens but cannot reach the API, check `NEXT_PUBLIC_API_URL` **from the browser's machine**. Don't use `http://api:8080` in a browser or an HTTP API from an HTTPS page. If host ports 3000 or 8080 are taken, change the host-side mapping and update the public API URL if its port changed.
 
-## Docker discovery is empty or the restore check says skipped
+## Docker discovery is unavailable
 
-Apply [docker-compose.discovery.yml](/docs/installation#enable-docker-features) and verify that `/var/run/docker.sock` exists on the host and is accessible from the API container. The overlay intentionally fails if the socket path does not exist. Check that the database container is running and visible to that daemon. Don't expose the socket over the network.
+Sign in with the admin account. Start your container runtime (such as Docker Desktop or OrbStack), make sure your database container is running, and select **Scan again**.
+
+- **Velld started with Compose:** Follow [Enable Docker features](/docs/installation#enable-docker-features) to let Velld see your containers. This is also required for Docker-based restore checks.
+- **Velld started with `bun run dev` or `go run`:** Discovery checks common local sockets automatically. For a custom socket, add `DOCKER_HOST=unix:///absolute/path/to/docker.sock` to Velld's `.env` and restart Velld. For rootless Podman on Linux, start the API socket with `systemctl --user enable --now podman.socket` if it isn't running.
 
 ## The connection works but the dump fails
 
