@@ -50,8 +50,8 @@ export default async function Page(props: {
 
   return (
     <div className={styles.frame}>
-      <aside className={styles.rail} key={page.url}>{guideNav}</aside>
-      <details className={styles.mobileNav} key={page.url}>
+      <aside className={styles.rail} key={`rail:${page.url}`}>{guideNav}</aside>
+      <details className={styles.mobileNav} key={`mobile-nav:${page.url}`}>
         <summary>Browse docs <ChevronDown size={16} aria-hidden="true" /></summary>
         {guideNav}
       </details>
