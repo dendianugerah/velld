@@ -41,37 +41,64 @@ Edit `.env` before starting:
 
 Put the generated values in `.env`, not the shell command that produced them. Don't commit the file.
 
-```bash
-docker compose -f docker-compose.prebuilt.yml up -d
-docker compose -f docker-compose.prebuilt.yml ps
-curl -fsS http://localhost:8080/health
-```
+For local-only access, use `"127.0.0.1:8080:8080"` for the API port and `"127.0.0.1:3000:3000"` for the web port in the Compose file you choose. The shipped mappings aren't limited to localhost. Use HTTPS for remote access.
 
-Open [http://localhost:3000](http://localhost:3000) and sign in with the admin credentials you set. The shipped port mappings are not loopback-only. For local-only access, replace the API mapping with `"127.0.0.1:8080:8080"` and the web mapping with `"127.0.0.1:3000:3000"` in your chosen Compose file before starting. Use HTTPS for remote access.
+### A. Run the published images (main)
 
-The prebuilt file uses GHCR `latest` images published from the default branch. For features on another Git ref, check out that ref and build both services:
+`docker-compose.prebuilt.yml` downloads the published `main` images from GHCR. Checking out `dendi/develop` does not change these images.
 
-```bash
-docker compose up -d --build
-```
+1. Start Velld with the prebuilt file:
+
+   ```bash
+   docker compose -f docker-compose.prebuilt.yml up -d
+   ```
+
+2. Open [localhost:3000](http://localhost:3000) and sign in with the admin credentials you set.
+
+### B. Run develop from source
+
+Use this path for changes that haven't shipped on `main`, such as Docker discovery if the published images don't show the **Docker** tab yet.
+
+1. Check out the development branch and build the API and web app from it:
+
+   ```bash
+   git switch dendi/develop
+   docker compose up -d --build
+   ```
+
+2. Open [localhost:3000](http://localhost:3000) and sign in. To enable discovery, [follow step C](#enable-docker-features).
 
 Both Compose files persist SQLite in `api_data` and backup files in `backup_data`. Back up both volumes and `.env` before updating. Never use `docker compose down -v` on an installation you want to keep.
 
 ## Enable Docker features
 
-If you run Velld with Compose, start your container runtime, then run the command for your install from the Velld folder. The extra Compose file gives Velld access to your running containers.
+### C. Enable Docker discovery (optional)
 
-```bash
-# Published images
-docker compose -f docker-compose.prebuilt.yml -f docker-compose.discovery.yml up -d
+Discovery lists supported database containers so you can add them without typing the host and port. Velld's API container can't see the Docker daemon by default. The extra Compose file mounts its Unix socket into the API and adds `host.docker.internal` for reaching published database ports.
 
-# Built from source
-docker compose -f docker-compose.yml -f docker-compose.discovery.yml up -d --build
-```
+The socket gives Velld control of the Docker daemon even though the mount is read-only. Skip this step if you add connections manually and don't need Docker-based restore features.
 
-Keep the same file flags for later Compose commands. If Compose says `/var/run/docker.sock` does not exist, set `VELLD_DOCKER_SOCKET` in your Velld `.env` file to your runtime's socket path and repeat the command. For example, for OrbStack use `VELLD_DOCKER_SOCKET=/Users/yourname/.orbstack/run/docker.sock`, replacing `yourname` with your Mac username.
+1. Start your container runtime. From the Velld folder, run the command that matches your install:
 
-Docker socket access gives Velld control of the Docker daemon even though the mount is read-only. Leave the overlay off if you don't need these features.
+   **A. Published images, if your version includes discovery**
+
+   ```bash
+   docker compose -f docker-compose.prebuilt.yml \
+     -f docker-compose.discovery.yml up -d
+   ```
+
+   **B. Develop from source**
+
+   ```bash
+   docker compose -f docker-compose.yml \
+     -f docker-compose.discovery.yml up -d --build
+   ```
+
+   Use the same `-f` flags for later Compose commands. If the **Docker** tab is missing from the published version, use B; the extra file doesn't update the app.
+
+2. As the Velld admin, open **Connections → Add connection → Docker**. Select **Scan again** if you started a database container after opening the tab.
+
+**Only if Compose can't mount `/var/run/docker.sock`:** Set `VELLD_DOCKER_SOCKET` in `.env` to the absolute path the container runtime can mount, then retry step 1. OrbStack, Docker Desktop, and Colima users should try the default first; their Mac client socket path isn't necessarily the bind-mount path inside the VM. For rootless Podman on Linux, start `systemctl --user start podman.socket` if needed and use the expanded path printed by `echo "$XDG_RUNTIME_DIR/podman/podman.sock"`.
 
 ## Local development
 

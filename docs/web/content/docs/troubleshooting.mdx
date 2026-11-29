@@ -19,7 +19,7 @@ If the UI opens but cannot reach the API, check `NEXT_PUBLIC_API_URL` **from the
 
 Sign in with the admin account. Start your container runtime (such as Docker Desktop or OrbStack), make sure your database container is running, and select **Scan again**.
 
-- **Velld started with Compose:** Follow [Enable Docker features](/docs/installation#enable-docker-features) to let Velld see your containers. This is also required for Docker-based restore checks.
+- **Velld started with Compose:** Follow [Enable Docker features](/docs/installation#enable-docker-features) to let Velld see your containers. This is also required for Docker-based restore checks. If the Docker tab is missing entirely, your published image may not include discovery yet; [build develop from source](/docs/installation#b-run-develop-from-source).
 - **Velld started with `bun run dev` or `go run`:** Discovery checks common local sockets automatically. For a custom socket, add `DOCKER_HOST=unix:///absolute/path/to/docker.sock` to Velld's `.env` and restart Velld. For rootless Podman on Linux, start the API socket with `systemctl --user enable --now podman.socket` if it isn't running.
 
 ## The connection works but the dump fails

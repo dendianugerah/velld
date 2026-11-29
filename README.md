@@ -4,7 +4,7 @@
 
 Self-hosted backups for PostgreSQL, MySQL, MariaDB, MongoDB, SQLite, and Cloudflare D1.
 
-[Documentation](http://velld.dendiaa.com/)
+[Documentation](https://velld.vercel.app/docs)
 
 ## Quick start
 
@@ -24,6 +24,8 @@ docker compose -f docker-compose.prebuilt.yml up -d
 ```
 
 Open [localhost:3000](http://localhost:3000) and sign in with the admin credentials you set.
+
+These images are built from `main`. For unreleased features on `dendi/develop` or to opt in to Docker discovery, see the [installation guide](https://velld.vercel.app/docs/installation).
 
 ## License
 
