@@ -34,7 +34,7 @@ export default async function Page(props: {
   const guideNav = (
     <nav aria-label="Documentation guides" className={styles.guideNav}>
       {guideGroups.filter(group => group.pages.length > 0).map(group => (
-        <details key={group.pages[0].url} className={styles.guideGroup} open={group === activeGroup}>
+        <details key={group.pages[0].url} className={styles.guideGroup} open>
           <summary><ChevronRight size={14} aria-hidden="true" />{group.title}</summary>
           <ul>
             {group.pages.map(item => (
@@ -50,7 +50,7 @@ export default async function Page(props: {
 
   return (
     <div className={styles.frame}>
-      <aside className={styles.rail}>{guideNav}</aside>
+      <aside className={styles.rail} key={page.url}>{guideNav}</aside>
       <details className={styles.mobileNav} key={page.url}>
         <summary>Browse docs <ChevronDown size={16} aria-hidden="true" /></summary>
         {guideNav}
