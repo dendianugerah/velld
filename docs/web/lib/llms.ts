@@ -20,12 +20,14 @@ export function llmsIndex() {
   ].join('\n');
 }
 
+export async function pageMarkdown({ file, url, data }: (typeof pages)[number]) {
+  const markdown = await readFile(join(process.cwd(), 'content/docs', file.path), 'utf8');
+  const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
+  return `# ${data.title}\n\nSource: ${site}${url}\n\n${body}`;
+}
+
 export async function llmsFull() {
-  const sections = await Promise.all(pages.map(async ({ file, url, data }) => {
-    const markdown = await readFile(join(process.cwd(), 'content/docs', file.path), 'utf8');
-    const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
-    return `# ${data.title}\n\nSource: ${site}${url}\n\n${body}`;
-  }));
+  const sections = await Promise.all(pages.map(pageMarkdown));
   return [intro.trimEnd(), ...sections].join('\n\n---\n\n') + '\n';
 }
 
