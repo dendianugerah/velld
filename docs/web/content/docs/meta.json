@@ -5,6 +5,11 @@
     "installation",
     "databases",
     "quick-start",
+    "restore",
+    "restore-check",
+    "test-on-newer-version",
+    "compare-schema",
+    "make-a-test-copy",
     "restore-best-practices",
     "troubleshooting"
   ]

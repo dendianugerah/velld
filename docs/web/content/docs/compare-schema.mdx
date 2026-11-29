@@ -1,0 +1,10 @@
+---
+title: Compare schema
+description: See how the database structure differs from a backup.
+---
+
+**Supported engines:** PostgreSQL and MySQL. Requires [Docker access](/docs/installation#enable-docker-features).
+
+Open a completed backup and select **More → Compare schema**. Choose another completed backup of the same engine or the live database on the original connection.
+
+Velld shows the SQL that would change the backup’s schema to match the target. It doesn’t compare rows or apply the SQL.

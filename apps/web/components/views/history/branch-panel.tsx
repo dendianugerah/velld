@@ -25,7 +25,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
       setBranch(await createBackupBranch(backup.id, controller.signal));
     } catch (err) {
       if (controller.signal.aborted) return;
-      let message = "Couldn’t create the backup branch. Try again.";
+      let message = "Couldn’t make a test copy. Try again.";
       if (err instanceof Error) {
         try {
           message = (JSON.parse(err.message) as { message?: string }).message || message;
@@ -49,7 +49,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
   }
 
   return <div className="space-y-5">
-      <h2 className="text-lg font-semibold tracking-tight">Branch from backup</h2>
+      <h2 className="text-lg font-semibold tracking-tight">Make a test copy</h2>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {branch && <div className="min-w-0 space-y-2">
         <label htmlFor="branch-connection" className="text-sm font-medium">Connection string</label>
@@ -58,7 +58,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
         <p role="status" className="text-sm text-muted-foreground">{copyStatus}</p>
       </div>}
       <div className="flex flex-wrap gap-2">
-        {branch ? <Button onClick={copy}>Copy connection string</Button> : <Button onClick={create} disabled={pending}>{pending ? "Creating branch…" : "Create masked branch"}</Button>}
+        {branch ? <Button onClick={copy}>Copy connection string</Button> : <Button onClick={create} disabled={pending}>{pending ? "Making a test copy…" : "Make a test copy"}</Button>}
       </div>
     </div>;
 }
