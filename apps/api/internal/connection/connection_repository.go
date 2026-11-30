@@ -20,6 +20,10 @@ func NewConnectionRepository(db *sql.DB, crypto *common.EncryptionService) *Conn
 }
 
 func (r *ConnectionRepository) Save(conn StoredConnection) error {
+	d1Token, err := r.encryptD1Token(conn.D1APIToken)
+	if err != nil {
+		return err
+	}
 	username, err := r.crypto.Encrypt(conn.Username)
 	if err != nil {
 		return err
@@ -66,9 +70,10 @@ func (r *ConnectionRepository) Save(conn StoredConnection) error {
 			id, name, type, host, port, username, password, 
 			database_name, ssl, database_size, created_at, updated_at, 
 			last_connected_at, user_id, status, ssh_enabled, ssh_host, 
-			ssh_port, ssh_username, ssh_password, ssh_private_key, s3_cleanup_on_retention
+			ssh_port, ssh_username, ssh_password, ssh_private_key, s3_cleanup_on_retention, mongo_auth_source,
+			d1_account_id, d1_database_id, d1_api_token
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26
 		)`
 
 	_, err = r.db.Exec(
@@ -95,6 +100,10 @@ func (r *ConnectionRepository) Save(conn StoredConnection) error {
 		sshPassword,
 		sshPrivateKey,
 		s3CleanupInt,
+		conn.MongoAuthSource,
+		conn.D1AccountID,
+		conn.D1DatabaseID,
+		d1Token,
 	)
 
 	return err
@@ -102,7 +111,7 @@ func (r *ConnectionRepository) Save(conn StoredConnection) error {
 
 func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, error) {
 	var conn StoredConnection
-	var encryptedUsername, encryptedPassword string
+	var encryptedUsername, encryptedPassword, encryptedD1Token string
 	var encryptedSSHPassword, encryptedSSHPrivateKey sql.NullString
 	var selectedDatabasesStr sql.NullString
 	var sslInt, sshEnabledInt, s3CleanupInt int
@@ -112,7 +121,8 @@ func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, erro
 		database_size, created_at, updated_at, last_connected_at, user_id, status,
 		ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_password, ssh_private_key,
 		COALESCE(selected_databases, '') as selected_databases,
-		COALESCE(s3_cleanup_on_retention, 1) as s3_cleanup_on_retention
+		COALESCE(s3_cleanup_on_retention, 1) as s3_cleanup_on_retention, mongo_auth_source,
+		d1_account_id, d1_database_id, d1_api_token
 	FROM connections WHERE id = $1`
 
 	err := r.db.QueryRow(query, id).Scan(
@@ -139,6 +149,10 @@ func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, erro
 		&encryptedSSHPrivateKey,
 		&selectedDatabasesStr,
 		&s3CleanupInt,
+		&conn.MongoAuthSource,
+		&conn.D1AccountID,
+		&conn.D1DatabaseID,
+		&encryptedD1Token,
 	)
 	if err != nil {
 		return nil, err
@@ -187,10 +201,20 @@ func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, erro
 		}
 	}
 
+	if encryptedD1Token != "" {
+		conn.D1APIToken, err = r.crypto.Decrypt(encryptedD1Token)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &conn, nil
 }
 
 func (r *ConnectionRepository) Update(conn StoredConnection) error {
+	d1Token, err := r.encryptD1Token(conn.D1APIToken)
+	if err != nil {
+		return err
+	}
 	username, err := r.crypto.Encrypt(conn.Username)
 	if err != nil {
 		return err
@@ -238,8 +262,9 @@ func (r *ConnectionRepository) Update(conn StoredConnection) error {
 			username = $5, password = $6, database_name = $7, 
 			ssl = $8, ssh_enabled = $9, ssh_host = $10, ssh_port = $11,
 			ssh_username = $12, ssh_password = $13, ssh_private_key = $14,
-			database_size = $15, s3_cleanup_on_retention = $16, updated_at = CURRENT_TIMESTAMP
-		WHERE id = $17`
+			database_size = $15, s3_cleanup_on_retention = $16, mongo_auth_source = $17,
+			d1_account_id = $18, d1_database_id = $19, d1_api_token = $20, updated_at = CURRENT_TIMESTAMP
+		WHERE id = $21`
 
 	_, err = r.db.Exec(
 		query,
@@ -259,10 +284,21 @@ func (r *ConnectionRepository) Update(conn StoredConnection) error {
 		sshPrivateKey,
 		conn.DatabaseSize,
 		s3CleanupInt,
+		conn.MongoAuthSource,
+		conn.D1AccountID,
+		conn.D1DatabaseID,
+		d1Token,
 		conn.ID,
 	)
 
 	return err
+}
+
+func (r *ConnectionRepository) encryptD1Token(token string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	return r.crypto.Encrypt(token)
 }
 
 func (r *ConnectionRepository) ListByUserID(userID uuid.UUID) ([]ConnectionListItem, error) {
@@ -278,6 +314,7 @@ func (r *ConnectionRepository) ListByUserID(userID uuid.UUID) ([]ConnectionListI
 			COALESCE(bs.enabled, false) as backup_enabled,
 			bs.cron_schedule,
 			bs.retention_days,
+			bs.retention_count,
 			COALESCE(c.s3_cleanup_on_retention, 1) as s3_cleanup_on_retention
 		FROM connections c
 		LEFT JOIN backup_schedules bs ON c.id = bs.connection_id AND bs.enabled = true
@@ -288,7 +325,7 @@ func (r *ConnectionRepository) ListByUserID(userID uuid.UUID) ([]ConnectionListI
 				WHERE connection_id = c.id
 			)
 		WHERE c.user_id = $1
-		GROUP BY c.id, c.name, c.type, c.host, c.status, c.database_size, b.completed_time, bs.enabled, bs.cron_schedule, bs.retention_days, c.s3_cleanup_on_retention
+		GROUP BY c.id, c.name, c.type, c.host, c.status, c.database_size, b.completed_time, bs.enabled, bs.cron_schedule, bs.retention_days, bs.retention_count, c.s3_cleanup_on_retention
 	`
 
 	rows, err := r.db.Query(query, userID)
@@ -316,6 +353,7 @@ func (r *ConnectionRepository) ListByUserID(userID uuid.UUID) ([]ConnectionListI
 			&conn.BackupEnabled,
 			&cronSchedule,
 			&retentionDays,
+			&conn.RetentionCount,
 			&s3CleanupInt,
 		)
 		if err != nil {
@@ -337,6 +375,28 @@ func (r *ConnectionRepository) ListByUserID(userID uuid.UUID) ([]ConnectionListI
 		connections = append(connections, conn)
 	}
 	return connections, nil
+}
+
+func (r *ConnectionRepository) connectionEndpoints(userID uuid.UUID) (map[string]map[dockerEndpoint]bool, error) {
+	rows, err := r.db.Query("SELECT type, host, port FROM connections WHERE user_id = $1", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	endpoints := make(map[string]map[dockerEndpoint]bool)
+	for rows.Next() {
+		var dbType, host string
+		var port int
+		if err := rows.Scan(&dbType, &host, &port); err != nil {
+			return nil, err
+		}
+		if endpoints[dbType] == nil {
+			endpoints[dbType] = make(map[dockerEndpoint]bool)
+		}
+		endpoints[dbType][normalizeDockerEndpoint(host, port)] = true
+	}
+	return endpoints, rows.Err()
 }
 
 func (r *ConnectionRepository) Delete(id string) error {

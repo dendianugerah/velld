@@ -1,92 +1,68 @@
 "use client";
 
 import { useState } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { LogOut, Shield, User } from "lucide-react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Bell, Cloud, LogOut, UserRound } from "lucide-react";
 import { useProfile } from "@/hooks/use-profile";
 import { logout } from "@/lib/helper";
+import { cn } from "@/lib/utils";
+import { navigationIconClass, navigationItemClass } from "@/components/layout/navigation-styles";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NotificationSettings } from "./notification-settings";
 import { S3StorageSettings } from "./s3-storage-settings";
-import { PageHeader } from "@/components/layout/page-header";
+
+const sections = [
+  { id: "account", label: "Account", icon: UserRound },
+  { id: "storage", label: "Storage", icon: Cloud },
+  { id: "notifications", label: "Notifications", icon: Bell },
+] as const;
+
+type Section = (typeof sections)[number]["id"];
 
 export function ProfileSettings() {
-  const [isLoading, setIsLoading] = useState(false);
-  const { data: profile, isLoading: isLoadingProfile } = useProfile();
+  const { data: profile, isLoading } = useProfile();
+  const [section, setSection] = useState<Section>("account");
 
-  const handleLogout = () => {
-    setIsLoading(true);
-    logout();
-  };
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Settings"
-        description="Manage your account and notification preferences"
-      />
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Profile</CardTitle>
-          <CardDescription>Your account information</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between p-4 rounded-lg border bg-background/50">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-md bg-primary/10">
-                <User className="w-4 h-4 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium">Username</p>
-                {isLoadingProfile ? (
-                  <Skeleton className="h-4 w-32 mt-1" />
-                ) : (
-                  <p className="text-sm text-muted-foreground">{profile?.data.username}</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between p-4 rounded-lg border bg-background/50">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-md bg-primary/10">
-                <Shield className="w-4 h-4 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium">Password</p>
-                <p className="text-sm text-muted-foreground">Change your account password</p>
-              </div>
-            </div>
-            <Button variant="outline" size="sm" disabled>
-              Change
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <NotificationSettings />
-
-      <S3StorageSettings />
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Sign Out</CardTitle>
-          <CardDescription>End your current session</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button 
-            variant="destructive" 
-            onClick={handleLogout}
-            disabled={isLoading}
-            className="w-full sm:w-auto"
-          >
-            <LogOut className="w-4 h-4 mr-2" />
-            {isLoading ? "Signing out..." : "Sign out"}
-          </Button>
-        </CardContent>
-      </Card>
+  return <div className="mx-auto max-w-[1000px]">
+    <div className="mb-8 border-b border-border pb-6">
+      <h1 className="text-2xl font-semibold tracking-[-0.035em]">Settings</h1>
     </div>
-  );
+
+    <div className="flex flex-col gap-8 md:flex-row md:gap-12">
+      <nav aria-label="Settings sections" className="flex shrink-0 flex-wrap gap-1 border-b border-border pb-3 md:w-44 md:flex-col md:border-0 md:pb-0 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:self-start lg:overflow-y-auto">
+        {sections.map(({ id, label, icon: Icon }) => <button
+          key={id}
+          type="button"
+          onClick={() => setSection(id)}
+          aria-pressed={section === id}
+          className={cn(navigationItemClass(section === id), "shrink-0")}
+        >
+          <Icon className={navigationIconClass} strokeWidth={1.7} aria-hidden="true" />
+          {label}
+        </button>)}
+      </nav>
+
+      <div className="min-w-0 flex-1 pb-8">
+        <section hidden={section !== "account"} aria-labelledby="account-heading">
+          <h2 id="account-heading" className="text-xl font-semibold tracking-[-0.025em]">Account</h2>
+
+          <LayerCard className="mt-7 rounded-lg shadow-none">
+            <div className="flex items-center gap-4 p-5">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden="true"><UserRound className="h-5 w-5" strokeWidth={1.7} /></div>
+              <div className="min-w-0"><p className="text-xs text-muted-foreground">Username</p>{isLoading ? <Skeleton className="mt-2 h-4 w-32" /> : <p className="mt-1 break-words text-sm font-medium">{profile?.data?.username || "Unavailable"}</p>}</div>
+            </div>
+          </LayerCard>
+
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6">
+            <Button variant="secondary" onClick={logout}><LogOut className="h-4 w-4" aria-hidden="true" />Sign out</Button>
+          </div>
+        </section>
+
+        {/* Keep forms mounted so switching sections doesn't discard unsaved changes. */}
+        <div hidden={section !== "storage"}><S3StorageSettings /></div>
+        <div hidden={section !== "notifications"}><NotificationSettings /></div>
+      </div>
+    </div>
+  </div>;
 }

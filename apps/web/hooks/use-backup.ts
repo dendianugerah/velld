@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getBackups, saveBackup, scheduleBackup, disableBackupSchedule, updateSchedule, getBackupStats, downloadBackup, restoreBackup, deleteBackup } from "@/lib/api/backups";
+import { getBackups, saveBackup, scheduleBackup, disableBackupSchedule, updateSchedule, downloadBackup, restoreBackup, deleteBackup, type GetBackupsParams } from "@/lib/api/backups";
 import { useToast } from "@/hooks/use-toast";
 import { useState } from 'react';
 
@@ -9,7 +9,7 @@ export interface ScheduleBackupParams {
   retention_days: number;
 }
 
-export function useBackup() {
+export function useBackup(options?: GetBackupsParams, enabled = true) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -17,17 +17,12 @@ export function useBackup() {
   const [limit] = useState(10);
   const [search, setSearch] = useState('');
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['backups', { page, limit, search }],
-    queryFn: () => getBackups({ page, limit, search }),
+  const params = { page, limit, search, ...options };
+  const { data, isLoading, error, refetch, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ['backups', params],
+    queryFn: () => getBackups(params),
+    enabled,
     placeholderData: (previousData) => previousData,
-    refetchInterval: 30000,
-    refetchIntervalInBackground: false,
-  });
-
-  const { data: stats, isLoading: isLoadingStats } = useQuery({
-    queryKey: ['backup-stats'],
-    queryFn: () => getBackupStats(),
     refetchInterval: 30000,
     refetchIntervalInBackground: false,
   });
@@ -127,7 +122,7 @@ export function useBackup() {
       const a = document.createElement('a');
       a.href = url;
       
-      const filename = backup.path.split('\\').pop() || `backup-${backup.id}.sql`;
+      const filename = backup.path.split(/[\\/]/).pop() || `backup-${backup.id}.sql`;
       a.download = filename;
       document.body.appendChild(a);
       a.click();
@@ -168,7 +163,6 @@ export function useBackup() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['backups'] });
-      queryClient.invalidateQueries({ queryKey: ['backup-stats'] });
       toast({
         title: "Success",
         description: "Backup deleted successfully",
@@ -202,11 +196,12 @@ export function useBackup() {
     pagination: data?.pagination,
     isLoading,
     error,
+    refetch,
+    isFetching,
+    isPlaceholderData,
     page,
     setPage,
     search,
     setSearch,
-    stats,
-    isLoadingStats,
   };
 }

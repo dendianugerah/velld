@@ -11,21 +11,20 @@ import (
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
-	"github.com/dendianugerah/velld/internal/notification"
 	"github.com/dendianugerah/velld/internal/settings"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 )
 
 type BackupService struct {
-	connStorage      *connection.ConnectionRepository
-	backupDir        string
-	backupRepo       *BackupRepository
-	cronManager      *cron.Cron
-	cronEntries      map[string]cron.EntryID // map[scheduleID]entryID
-	settingsService  *settings.SettingsService
-	notificationRepo *notification.NotificationRepository
-	cryptoService    *common.EncryptionService
+	connStorage     *connection.ConnectionRepository
+	backupDir       string
+	backupRepo      *BackupRepository
+	cronManager     *cron.Cron
+	cronEntries     map[string]cron.EntryID // map[scheduleID]entryID
+	settingsService *settings.SettingsService
+	cryptoService   *common.EncryptionService
+	restoreChecks   *restoreCheckRunner
 }
 
 func NewBackupService(
@@ -33,7 +32,6 @@ func NewBackupService(
 	backupDir string,
 	backupRepo *BackupRepository,
 	settingsService *settings.SettingsService,
-	notificationRepo *notification.NotificationRepository,
 	cryptoService *common.EncryptionService,
 ) *BackupService {
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
@@ -42,14 +40,14 @@ func NewBackupService(
 
 	cronManager := cron.New(cron.WithSeconds())
 	service := &BackupService{
-		connStorage:      connStorage,
-		backupDir:        backupDir,
-		backupRepo:       backupRepo,
-		settingsService:  settingsService,
-		notificationRepo: notificationRepo,
-		cryptoService:    cryptoService,
-		cronManager:      cronManager,
-		cronEntries:      make(map[string]cron.EntryID),
+		connStorage:     connStorage,
+		backupDir:       backupDir,
+		backupRepo:      backupRepo,
+		settingsService: settingsService,
+		cryptoService:   cryptoService,
+		cronManager:     cronManager,
+		cronEntries:     make(map[string]cron.EntryID),
+		restoreChecks:   newRestoreCheckRunner(),
 	}
 
 	// Recover existing schedules before starting the cron manager
@@ -99,7 +97,7 @@ func (s *BackupService) CreateBackup(connectionID string) (*Backup, error) {
 	}
 
 	// Check if multi-database backup is needed
-	if len(conn.SelectedDatabases) > 0 {
+	if conn.Type != "d1" && conn.Type != "sqlite" && len(conn.SelectedDatabases) > 0 {
 		// Create backups for all selected databases
 		return s.createMultiDatabaseBackup(conn)
 	}
@@ -133,38 +131,21 @@ func (s *BackupService) createMultiDatabaseBackup(conn *connection.StoredConnect
 
 	var failedDatabases []string
 	var successfulBackups []*Backup
+	var firstFailure error
 
 	for _, dbName := range conn.SelectedDatabases {
 		backupID := uuid.New()
-		filename := fmt.Sprintf("%s_%s.sql", dbName, timestamp)
+		filename := backupFilename(conn.Type, dbName, timestamp, backupID)
 		backupPath := filepath.Join(connectionFolder, filename)
 
 		tempConn := *conn
 		tempConn.DatabaseName = dbName
 
-		var cmd *exec.Cmd
-		switch conn.Type {
-		case "postgresql":
-			cmd = s.createPgDumpCmd(&tempConn, backupPath)
-		case "mysql", "mariadb":
-			cmd = s.createMySQLDumpCmd(&tempConn, backupPath)
-		case "mongodb":
-			cmd = s.createMongoDumpCmd(&tempConn, backupPath)
-		case "redis":
-			cmd = s.createRedisDumpCmd(&tempConn, backupPath)
-		default:
-			return nil, fmt.Errorf("unsupported database type for backup: %s", conn.Type)
-		}
-
-		if cmd == nil {
-			fmt.Printf("Warning: backup tool not found for database '%s'\n", dbName)
-			failedDatabases = append(failedDatabases, dbName)
-			continue
-		}
-
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			fmt.Printf("Warning: Failed to backup database '%s': %s\n", dbName, string(output))
+		if err := s.runDump(&tempConn, backupPath); err != nil {
+			fmt.Printf("Warning: Failed to backup database '%s': %v\n", dbName, err)
+			if firstFailure == nil {
+				firstFailure = err
+			}
 			failedDatabases = append(failedDatabases, dbName)
 			continue
 		}
@@ -200,10 +181,14 @@ func (s *BackupService) createMultiDatabaseBackup(conn *connection.StoredConnect
 			continue
 		}
 
+		s.queueRestoreCheck(backup)
 		successfulBackups = append(successfulBackups, backup)
 	}
 
 	if len(successfulBackups) == 0 {
+		if firstFailure != nil {
+			return nil, fmt.Errorf("all database backups failed (%v): %w", failedDatabases, firstFailure)
+		}
 		if len(failedDatabases) > 0 {
 			return nil, fmt.Errorf("all database backups failed: %v", failedDatabases)
 		}
@@ -240,7 +225,7 @@ func (s *BackupService) createSingleDatabaseBackup(conn *connection.StoredConnec
 
 	backupID := uuid.New()
 	timestamp := time.Now().Format("20060102_150405")
-	filename := fmt.Sprintf("%s_%s.sql", dbName, timestamp)
+	filename := backupFilename(conn.Type, dbName, timestamp, backupID)
 
 	connectionFolder := filepath.Join(s.backupDir, common.SanitizeConnectionName(conn.Name))
 	if err := os.MkdirAll(connectionFolder, 0755); err != nil {
@@ -259,32 +244,12 @@ func (s *BackupService) createSingleDatabaseBackup(conn *connection.StoredConnec
 		UpdatedAt:    time.Now(),
 	}
 
-	var cmd *exec.Cmd
-	switch conn.Type {
-	case "postgresql":
-		cmd = s.createPgDumpCmd(conn, backupPath)
-	case "mysql", "mariadb":
-		cmd = s.createMySQLDumpCmd(conn, backupPath)
-	case "mongodb":
-		cmd = s.createMongoDumpCmd(conn, backupPath)
-	case "redis":
-		cmd = s.createRedisDumpCmd(conn, backupPath)
-	default:
-		return nil, fmt.Errorf("unsupported database type for backup: %s", conn.Type)
-	}
-
-	if cmd == nil {
-		return nil, fmt.Errorf("backup tool not found for %s. Please ensure %s is installed and available in PATH", conn.Type, requiredTools[conn.Type])
-	}
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		errorMsg := string(output)
-		if errorMsg == "" {
-			errorMsg = err.Error()
+	if err := s.runDump(conn, backupPath); err != nil {
+		if conn.Type == "sqlite" {
+			return nil, fmt.Errorf("backup failed for sqlite database '%s': %w", dbName, err)
 		}
-		return nil, fmt.Errorf("backup failed for %s database '%s' on %s:%d - %s",
-			conn.Type, dbName, conn.Host, conn.Port, errorMsg)
+		return nil, fmt.Errorf("backup failed for %s database '%s' on %s:%d: %w",
+			conn.Type, dbName, conn.Host, conn.Port, err)
 	}
 
 	// Get file size
@@ -305,8 +270,66 @@ func (s *BackupService) createSingleDatabaseBackup(conn *connection.StoredConnec
 	if err := s.backupRepo.CreateBackup(backup); err != nil {
 		return nil, fmt.Errorf("failed to save backup: %v", err)
 	}
+	s.queueRestoreCheck(backup)
 
 	return backup, nil
+}
+
+func (s *BackupService) runDump(conn *connection.StoredConnection, path string) error {
+	var cmd *exec.Cmd
+	switch conn.Type {
+	case "d1":
+		return writeD1Backup(conn, path)
+	case "sqlite":
+		return writeSQLiteBackup(conn, path)
+	case "postgresql":
+		cmd = s.createPgDumpCmd(conn)
+		if cmd != nil {
+			if err := s.verifyPostgresVersion(conn, cmd); err != nil {
+				return err
+			}
+			return writePostgresBackup(cmd, path)
+		}
+	case "mysql", "mariadb":
+		cmd = s.createMySQLDumpCmd(conn, path)
+	case "mongodb":
+		var cleanup func()
+		var err error
+		cmd, cleanup, err = s.createMongoDumpCmd(conn, path)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+	default:
+		return fmt.Errorf("unsupported database type for backup: %s", conn.Type)
+	}
+	if cmd == nil {
+		return fmt.Errorf("backup tool not found for %s; install %s", conn.Type, requiredTools[conn.Type])
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil && len(output) != 0 {
+		return fmt.Errorf("%w: %s", err, output)
+	}
+	return err
+}
+
+func backupFilename(dbType, dbName, timestamp string, backupID uuid.UUID) string {
+	extension := ".sql"
+	name := dbName
+	switch dbType {
+	case "postgresql":
+		extension = ".sql.gz"
+	case "mongodb":
+		extension = ".archive"
+	case "sqlite":
+		extension = ".db"
+		base := strings.TrimSuffix(filepath.Base(dbName), filepath.Ext(dbName))
+		name = common.SanitizeConnectionName(base)
+		if name == "" {
+			name = "sqlite"
+		}
+	}
+	return name + "_" + timestamp + "_" + backupID.String() + extension
 }
 
 func (s *BackupService) GetBackup(id string) (*Backup, error) {
@@ -331,37 +354,12 @@ func (s *BackupService) DeleteBackup(backupID string, userID uuid.UUID) error {
 	// Delete from S3 if an object key exists
 	if backup.S3ObjectKey != nil && *backup.S3ObjectKey != "" {
 		userSettings, err := s.settingsService.GetUserSettingsInternal(userID)
-		if err == nil && userSettings != nil && userSettings.S3Enabled &&
-			userSettings.S3Endpoint != nil && *userSettings.S3Endpoint != "" &&
-			userSettings.S3Bucket != nil && *userSettings.S3Bucket != "" &&
-			userSettings.S3AccessKey != nil && *userSettings.S3AccessKey != "" &&
-			userSettings.S3SecretKey != nil && *userSettings.S3SecretKey != "" {
-
-			secretKey, err := s.cryptoService.Decrypt(*userSettings.S3SecretKey)
+		if err == nil && userSettings.S3Enabled {
+			ctx := context.Background()
+			s3Storage, err := s.settingsService.OpenStorage(ctx, userSettings)
 			if err == nil {
-				region := "us-east-1"
-				if userSettings.S3Region != nil && *userSettings.S3Region != "" {
-					region = *userSettings.S3Region
-				}
-				pathPrefix := ""
-				if userSettings.S3PathPrefix != nil {
-					pathPrefix = *userSettings.S3PathPrefix
-				}
-				s3Config := S3Config{
-					Endpoint:   *userSettings.S3Endpoint,
-					Region:     region,
-					Bucket:     *userSettings.S3Bucket,
-					AccessKey:  *userSettings.S3AccessKey,
-					SecretKey:  secretKey,
-					UseSSL:     userSettings.S3UseSSL,
-					PathPrefix: pathPrefix,
-				}
-				s3Storage, err := NewS3Storage(s3Config)
-				if err == nil {
-					ctx := context.Background()
-					if err := s3Storage.DeleteFile(ctx, *backup.S3ObjectKey); err != nil {
-						fmt.Printf("Warning: failed to delete S3 object %s: %v\n", *backup.S3ObjectKey, err)
-					}
+				if err := s3Storage.DeleteFile(ctx, *backup.S3ObjectKey); err != nil {
+					fmt.Printf("Warning: failed to delete S3 object %s: %v\n", *backup.S3ObjectKey, err)
 				}
 			}
 		}
@@ -393,10 +391,6 @@ func (s *BackupService) GetAllBackupsWithPagination(opts BackupListOptions) ([]*
 	return s.backupRepo.GetAllBackupsWithPagination(opts)
 }
 
-func (s *BackupService) GetBackupStats(userID uuid.UUID) (*BackupStats, error) {
-	return s.backupRepo.GetBackupStats(userID)
-}
-
 func (s *BackupService) uploadToS3IfEnabled(backup *Backup, userID uuid.UUID, connectionName string) error {
 	userSettings, err := s.settingsService.GetUserSettingsInternal(userID)
 	if err != nil {
@@ -407,51 +401,12 @@ func (s *BackupService) uploadToS3IfEnabled(backup *Backup, userID uuid.UUID, co
 		return nil
 	}
 
-	if userSettings.S3Endpoint == nil || *userSettings.S3Endpoint == "" {
-		return fmt.Errorf("S3 endpoint not configured")
-	}
-	if userSettings.S3Bucket == nil || *userSettings.S3Bucket == "" {
-		return fmt.Errorf("S3 bucket not configured")
-	}
-	if userSettings.S3AccessKey == nil || *userSettings.S3AccessKey == "" {
-		return fmt.Errorf("S3 access key not configured")
-	}
-	if userSettings.S3SecretKey == nil || *userSettings.S3SecretKey == "" {
-		return fmt.Errorf("S3 secret key not configured")
-	}
-
-	secretKey, err := s.cryptoService.Decrypt(*userSettings.S3SecretKey)
-	if err != nil {
-		return fmt.Errorf("failed to decrypt S3 secret key: %w", err)
-	}
-
-	// (default to us-east-1 if not set)
-	region := "us-east-1"
-	if userSettings.S3Region != nil && *userSettings.S3Region != "" {
-		region = *userSettings.S3Region
-	}
-
-	pathPrefix := ""
-	if userSettings.S3PathPrefix != nil {
-		pathPrefix = *userSettings.S3PathPrefix
-	}
-
-	s3Config := S3Config{
-		Endpoint:   *userSettings.S3Endpoint,
-		Region:     region,
-		Bucket:     *userSettings.S3Bucket,
-		AccessKey:  *userSettings.S3AccessKey,
-		SecretKey:  secretKey,
-		UseSSL:     userSettings.S3UseSSL,
-		PathPrefix: pathPrefix,
-	}
-
-	s3Storage, err := NewS3Storage(s3Config)
+	ctx := context.Background()
+	s3Storage, err := s.settingsService.OpenStorage(ctx, userSettings)
 	if err != nil {
 		return fmt.Errorf("failed to create S3 storage client: %w", err)
 	}
 
-	ctx := context.Background()
 	// Use sanitized connection name as subfolder
 	sanitizedConnectionName := common.SanitizeConnectionName(connectionName)
 	objectKey, err := s3Storage.UploadFileWithPath(ctx, backup.Path, sanitizedConnectionName)
@@ -499,48 +454,8 @@ func (s *BackupService) ensureBackupFileAvailable(backup *Backup, userID uuid.UU
 		return "", false, fmt.Errorf("backup file not found locally and S3 is not enabled")
 	}
 
-	// Validate S3 configuration
-	if userSettings.S3Endpoint == nil || *userSettings.S3Endpoint == "" {
-		return "", false, fmt.Errorf("S3 endpoint not configured")
-	}
-	if userSettings.S3Bucket == nil || *userSettings.S3Bucket == "" {
-		return "", false, fmt.Errorf("S3 bucket not configured")
-	}
-	if userSettings.S3AccessKey == nil || *userSettings.S3AccessKey == "" {
-		return "", false, fmt.Errorf("S3 access key not configured")
-	}
-	if userSettings.S3SecretKey == nil || *userSettings.S3SecretKey == "" {
-		return "", false, fmt.Errorf("S3 secret key not configured")
-	}
-
-	// Decrypt S3 secret key
-	secretKey, err := s.cryptoService.Decrypt(*userSettings.S3SecretKey)
-	if err != nil {
-		return "", false, fmt.Errorf("failed to decrypt S3 secret key: %w", err)
-	}
-
-	// Configure S3 client
-	region := "us-east-1"
-	if userSettings.S3Region != nil && *userSettings.S3Region != "" {
-		region = *userSettings.S3Region
-	}
-
-	pathPrefix := ""
-	if userSettings.S3PathPrefix != nil {
-		pathPrefix = *userSettings.S3PathPrefix
-	}
-
-	s3Config := S3Config{
-		Endpoint:   *userSettings.S3Endpoint,
-		Region:     region,
-		Bucket:     *userSettings.S3Bucket,
-		AccessKey:  *userSettings.S3AccessKey,
-		SecretKey:  secretKey,
-		UseSSL:     userSettings.S3UseSSL,
-		PathPrefix: pathPrefix,
-	}
-
-	s3Storage, err := NewS3Storage(s3Config)
+	ctx := context.Background()
+	s3Storage, err := s.settingsService.OpenStorage(ctx, userSettings)
 	if err != nil {
 		return "", false, fmt.Errorf("failed to create S3 storage client: %w", err)
 	}
@@ -554,7 +469,6 @@ func (s *BackupService) ensureBackupFileAvailable(backup *Backup, userID uuid.UU
 	tempFilePath := filepath.Join(tempDir, filepath.Base(backup.Path))
 
 	// Download from S3
-	ctx := context.Background()
 	if err := s3Storage.DownloadFile(ctx, *backup.S3ObjectKey, tempFilePath); err != nil {
 		return "", false, fmt.Errorf("failed to download backup from S3: %w", err)
 	}
@@ -589,50 +503,16 @@ func (s *BackupService) CleanupS3BackupsForConnection(connectionID string) error
 		return fmt.Errorf("failed to get user settings: %w", err)
 	}
 
-	// Check if S3 is enabled and configured
-	if !userSettings.S3Enabled ||
-		userSettings.S3Endpoint == nil || *userSettings.S3Endpoint == "" ||
-		userSettings.S3Bucket == nil || *userSettings.S3Bucket == "" ||
-		userSettings.S3AccessKey == nil || *userSettings.S3AccessKey == "" ||
-		userSettings.S3SecretKey == nil || *userSettings.S3SecretKey == "" {
-		// S3 not configured, nothing to clean
-		return nil
-	}
-
-	// Decrypt S3 secret key
-	secretKey, err := s.cryptoService.Decrypt(*userSettings.S3SecretKey)
-	if err != nil {
-		return fmt.Errorf("failed to decrypt S3 secret key: %w", err)
-	}
-
-	// Configure S3 client
-	region := "us-east-1"
-	if userSettings.S3Region != nil && *userSettings.S3Region != "" {
-		region = *userSettings.S3Region
-	}
-
-	pathPrefix := ""
-	if userSettings.S3PathPrefix != nil {
-		pathPrefix = *userSettings.S3PathPrefix
-	}
-
-	s3Config := S3Config{
-		Endpoint:   *userSettings.S3Endpoint,
-		Region:     region,
-		Bucket:     *userSettings.S3Bucket,
-		AccessKey:  *userSettings.S3AccessKey,
-		SecretKey:  secretKey,
-		UseSSL:     userSettings.S3UseSSL,
-		PathPrefix: pathPrefix,
-	}
-
-	s3Storage, err := NewS3Storage(s3Config)
+	ctx := context.Background()
+	s3Storage, err := s.settingsService.OpenConfiguredStorage(ctx, userSettings)
 	if err != nil {
 		return fmt.Errorf("failed to create S3 storage client: %w", err)
 	}
+	if s3Storage == nil {
+		return nil
+	}
 
 	// Delete S3 objects for all backups
-	ctx := context.Background()
 	deletedCount := 0
 	for _, backup := range backups {
 		if backup.S3ObjectKey != nil && *backup.S3ObjectKey != "" {
@@ -674,45 +554,13 @@ func (s *BackupService) RenameS3FolderForConnection(connectionID string, oldName
 		return fmt.Errorf("failed to get user settings: %w", err)
 	}
 
-	// Check if S3 is enabled and configured
-	if !userSettings.S3Enabled ||
-		userSettings.S3Endpoint == nil || *userSettings.S3Endpoint == "" ||
-		userSettings.S3Bucket == nil || *userSettings.S3Bucket == "" ||
-		userSettings.S3AccessKey == nil || *userSettings.S3AccessKey == "" ||
-		userSettings.S3SecretKey == nil || *userSettings.S3SecretKey == "" {
-		return nil // S3 not configured, nothing to rename
-	}
-
-	// Decrypt S3 secret key
-	secretKey, err := s.cryptoService.Decrypt(*userSettings.S3SecretKey)
-	if err != nil {
-		return fmt.Errorf("failed to decrypt S3 secret key: %w", err)
-	}
-
-	// Configure S3 client
-	region := "us-east-1"
-	if userSettings.S3Region != nil && *userSettings.S3Region != "" {
-		region = *userSettings.S3Region
-	}
-
-	pathPrefix := ""
-	if userSettings.S3PathPrefix != nil {
-		pathPrefix = *userSettings.S3PathPrefix
-	}
-
-	s3Config := S3Config{
-		Endpoint:   *userSettings.S3Endpoint,
-		Region:     region,
-		Bucket:     *userSettings.S3Bucket,
-		AccessKey:  *userSettings.S3AccessKey,
-		SecretKey:  secretKey,
-		UseSSL:     userSettings.S3UseSSL,
-		PathPrefix: pathPrefix,
-	}
-
-	s3Storage, err := NewS3Storage(s3Config)
+	ctx := context.Background()
+	s3Storage, err := s.settingsService.OpenConfiguredStorage(ctx, userSettings)
 	if err != nil {
 		return fmt.Errorf("failed to create S3 storage client: %w", err)
+	}
+	if s3Storage == nil {
+		return nil
 	}
 
 	// Sanitize old and new folder names
@@ -724,7 +572,6 @@ func (s *BackupService) RenameS3FolderForConnection(connectionID string, oldName
 	}
 
 	// Rename S3 objects
-	ctx := context.Background()
 	renamedCount := 0
 	for _, backup := range backups {
 		if backup.S3ObjectKey == nil || *backup.S3ObjectKey == "" {

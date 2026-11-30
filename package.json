@@ -1,0 +1,28 @@
+{
+  "name": "velld",
+  "private": true,
+  "workspaces": ["apps/web"],
+  "scripts": {
+    "dev": "concurrently --kill-others --names web,api --prefix-colors cyan,magenta \"bun run dev:web\" \"bun run dev:api\"",
+    "dev:all": "concurrently --kill-others --names web,api,docs --prefix-colors cyan,magenta,yellow \"bun run dev:web\" \"bun run dev:api\" \"bun run dev:docs\"",
+    "dev:web": "bun run --cwd apps/web dev",
+    "dev:api": "go -C apps/api run ./cmd/api-server",
+    "dev:docs": "bun run --cwd docs/web dev --port 3001",
+    "build": "bun run build:api && bun run build:web",
+    "build:web": "bun run --cwd apps/web build",
+    "build:api": "go -C apps/api build -o ./bin/api-server ./cmd/api-server",
+    "build:docs": "bun run --cwd docs/web build",
+    "check": "bun run check:api && bun run check:web",
+    "check:api": "go -C apps/api vet ./... && go -C apps/api test ./...",
+    "check:web": "bun run --cwd apps/web lint && bun run --cwd apps/web typecheck && bun test apps/web && bun run check:dead-code",
+    "check:dead-code": "knip --workspace apps/web --include files,dependencies,unlisted,exports,types"
+  },
+  "overrides": {
+    "postcss": "^8.5.23",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "knip": "5.82.1"
+  }
+}

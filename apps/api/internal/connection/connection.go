@@ -28,9 +28,9 @@ func NewConnectionHandler(service *ConnectionService, backupService BackupServic
 }
 
 func (h *ConnectionHandler) TestConnection(w http.ResponseWriter, r *http.Request) {
-	var config ConnectionConfig
-	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	config, err := decodeConnectionRequest(r)
+	if err != nil {
+		response.SendError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -50,8 +50,8 @@ func (h *ConnectionHandler) TestConnection(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *ConnectionHandler) SaveConnection(w http.ResponseWriter, r *http.Request) {
-	var config ConnectionConfig
-	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
+	config, err := decodeConnectionRequest(r)
+	if err != nil {
 		response.SendError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -101,6 +101,11 @@ func (h *ConnectionHandler) GetConnection(w http.ResponseWriter, r *http.Request
 	connection, err := h.service.GetConnection(id)
 	if err != nil {
 		response.SendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	userID, err := common.GetUserIDFromContext(r.Context())
+	if err != nil || connection.UserID != userID {
+		response.SendError(w, http.StatusNotFound, "Connection not found.")
 		return
 	}
 
