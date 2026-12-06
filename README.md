@@ -19,7 +19,7 @@ cp -n .env.example .env
 
 In `.env`, set `JWT_SECRET` and `ENCRYPTION_KEY` to separate values generated with `openssl rand -hex 32`, and set `ADMIN_USERNAME_CREDENTIAL` and `ADMIN_PASSWORD_CREDENTIAL`. Add `ALLOW_REGISTER=false` so the published images create the admin account and disable public signup.
 
-The shipped port mappings aren't limited to localhost. For local-only access, change them in `docker-compose.prebuilt.yml` to `"127.0.0.1:3000:3000"` for the web app and `"127.0.0.1:8080:8080"` for the API. Use HTTPS for remote access.
+The current Compose files publish ports only on localhost. Older Compose files can expose ports 3000 and 8080 on all interfaces; prefix those port mappings with `127.0.0.1:` for local-only access. Use HTTPS for remote access.
 
 ```bash
 docker compose -f docker-compose.prebuilt.yml up -d

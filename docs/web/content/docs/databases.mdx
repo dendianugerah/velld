@@ -47,7 +47,7 @@ Velld checks the jump host's public host key before authenticating. Existing SSH
 
 **Docker Compose:** From your Velld checkout:
 
-1. Add the verified line to a file named `velld_known_hosts` next to your Compose file. Add this to `.env`:
+1. Add the verified line to a file named `velld_known_hosts` next to your Compose file. This file contains public keys only. Make it readable by the API container (`chmod 644 velld_known_hosts`), then add this to `.env`:
 
    ```dotenv
    VELLD_SSH_KNOWN_HOSTS=/run/velld/known_hosts

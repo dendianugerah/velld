@@ -10,7 +10,7 @@ Install and verify self-hosted Velld on this machine. Use https://github.com/den
 
 Use docker-compose.prebuilt.yml for published images, or build docker-compose.yml from the requested Git ref. Keep any existing .env, credentials, and volumes. On a fresh install, generate separate JWT_SECRET and ENCRYPTION_KEY values with openssl rand -hex 32 and set unique admin credentials. With published images, set ALLOW_REGISTER=false to create the admin account and disable public signup. Don't print secrets.
 
-Set NEXT_PUBLIC_API_URL to an API URL my browser can reach (default: http://localhost:8080). For local use, bind published ports to 127.0.0.1 in the chosen Compose file. Ask before enabling Docker socket access or remote access. Never delete volumes or connect to production.
+Set NEXT_PUBLIC_API_URL to an API URL my browser can reach (default: http://localhost:8080). Keep published ports on 127.0.0.1 for local use. Ask before enabling Docker socket access or remote access. Never delete volumes or connect to production.
 
 Start the stack with docker compose up -d, using -f with the chosen file and --build for a source install. Check Compose status, GET /health, and the web URL. Report how to sign in without printing credentials. Use Bun for JavaScript tasks.
 ```
@@ -34,6 +34,8 @@ Edit `.env` before starting:
 | `ENCRYPTION_KEY` | Exactly 64 hexadecimal characters. Run `openssl rand -hex 32` again and keep this value in a separate secret store for recovery. |
 | `ADMIN_USERNAME_CREDENTIAL`, `ADMIN_PASSWORD_CREDENTIAL` | Set both to create a login on first startup. Changing the variables does not reset an existing user's password. |
 | `NEXT_PUBLIC_API_URL` | The URL reachable **from your browser**, not the Compose service name. Use `http://localhost:8080` on the same machine or your HTTPS API URL for remote access. |
+| `VELLD_BIND_ADDRESS` | Compose bind address. Defaults to `127.0.0.1`. Binding to `0.0.0.0` exposes the web and API ports on all IPv4 interfaces. |
+| `VELLD_VERSION` | Image tag for prebuilt Compose. Defaults to `latest`. |
 | `DB_PATH` | Optional SQLite path. Defaults to `/app/data/velld.db` in Compose; keep it in a persistent mount. |
 | `RESTORE_CHECK_ENABLED` | Set to `false` to disable automatic restore checks. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Optional SMTP settings. Environment values override the corresponding UI settings. Velld uses the SMTP username as the sender. |
@@ -43,7 +45,7 @@ Edit `.env` before starting:
 
 Put the generated values in `.env`, not the shell command that produced them. Don't commit the file.
 
-For local-only access, use `"127.0.0.1:8080:8080"` for the API port and `"127.0.0.1:3000:3000"` for the web port in the Compose file you choose. The shipped mappings aren't limited to localhost. Use HTTPS for remote access.
+Keep the loopback default for local-only access. For older Compose files that publish on all interfaces, use `"127.0.0.1:8080:8080"` for the API and `"127.0.0.1:3000:3000"` for the web app. Use HTTPS for remote access.
 
 ### A. Run the published images (main)
 
@@ -80,7 +82,7 @@ Discovery lists supported database containers so you can add them without typing
 
 The socket gives Velld control of the Docker daemon even though the mount is read-only. Skip this step if you add connections manually and don't need Docker-based restore features.
 
-1. Start your container runtime. From the Velld folder, run the command that matches your install:
+1. Start your container runtime. Set `VELLD_DOCKER_GID` in `.env` to the Docker socket's numeric group ID. On Linux, run `stat -c '%g' /var/run/docker.sock`; on macOS, run `stat -f '%g' /var/run/docker.sock`. If you set `VELLD_DOCKER_SOCKET`, check that path instead. From the Velld folder, run the command that matches your install:
 
    **A. Published images, if your version includes discovery**
 
@@ -117,7 +119,7 @@ The dashboard runs on port 3000 and the API on 8080. `bun run check` runs API ve
 
 For **Connections → Add connection → Docker**, start Docker Engine, Docker Desktop, OrbStack, Colima, Rancher Desktop, Podman, or Lima with Docker, then select **Scan again**. Velld checks your active local Docker context and common socket paths, including rootless Docker. You don't need to set a socket path for a standard install.
 
-Set `NEXT_PUBLIC_API_URL` before a source build; Next.js includes it in the production output.
+Set `NEXT_PUBLIC_API_URL` before starting the web app. Older web versions that bundle this value at build time need it set before building instead.
 
 For the docs site alone:
 
@@ -158,19 +160,20 @@ Record the image digests or source Git ref and keep your Compose files and overr
 
 ### 2. Restore into empty volumes
 
-Use a fresh checkout and Compose project with the recorded version, Compose files, and recovered `.env`. For a drill, use an isolated host or network that cannot reach production databases, storage, or notification endpoints. Avoid port conflicts and don't reuse the original project's volumes.
+Use a fresh checkout and Compose project with the recorded version, Compose files, and recovered `.env`. Pin published images to the recorded tag with `VELLD_VERSION`, or use a Compose override with the recorded image digests if the tag moves. For a drill, use an isolated host or network that cannot reach production databases, storage, or notification endpoints. Avoid port conflicts and don't reuse the original project's volumes.
 
 Use the original `ENCRYPTION_KEY`. Replacing it does not re-encrypt existing AES-GCM ciphertext; saved credentials become unreadable.
 
 ```bash
 vc() { docker compose -p velld-recovery -f docker-compose.prebuilt.yml "$@"; }
 snapshot="/absolute/path/to/snapshot"
-vc run --rm --no-deps -T --entrypoint tar api -xzf - -C /app/data < "$snapshot/api_data.tar.gz" &&
-  vc run --rm --no-deps -T --entrypoint tar api -xzf - -C /app/backups < "$snapshot/backup_data.tar.gz" &&
+vc run --rm --no-deps -T api-volume-init &&
+  vc run --rm --no-deps -T --entrypoint tar api -oxzf - -C /app/data < "$snapshot/api_data.tar.gz" &&
+  vc run --rm --no-deps -T --entrypoint tar api -oxzf - -C /app/backups < "$snapshot/backup_data.tar.gz" &&
   vc up -d
 ```
 
-Both extractions must succeed before you start Velld. If one fails, retry with fresh empty volumes. For a source install, use the source Compose file and recorded Git ref instead, and build the images with `vc build` before extracting.
+If your older Compose file has no `api-volume-init` service, skip that command. Both extractions must succeed before you start Velld. If one fails, retry with fresh empty volumes. For a source install, use the source Compose file and recorded Git ref instead, and build the images with `vc build` before extracting.
 
 ### 3. Verify the restored instance
 
