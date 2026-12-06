@@ -34,11 +34,13 @@ export function HistoryFilters({
   onVerificationChange,
   active,
 }: HistoryFiltersProps) {
-
   return (
-    <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
-      <div className="relative w-full xl:max-w-xs">
-        <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+    <div className="flex flex-col gap-3">
+      <div className="relative w-full sm:max-w-sm">
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        />
         <Input
           type="search"
           placeholder="Search backups…"
@@ -49,15 +51,42 @@ export function HistoryFilters({
         />
       </div>
 
-      <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
-        <Select aria-label="Filter by date" value={dateRange} onValueChange={value => { if (value) onDateRangeChange(value); }} items={{ all: "All Time", "24hours": "Last 24 Hours", "7days": "Last 7 Days", "30days": "Last 30 Days" }} className="w-full sm:w-[140px]">
+      <div className="grid grid-cols-2 items-center gap-2 rounded-xl border border-border bg-muted/30 p-2 sm:flex sm:flex-wrap">
+        <Select
+          aria-label="Filter by date"
+          value={dateRange}
+          onValueChange={(value) => {
+            if (value) onDateRangeChange(value);
+          }}
+          items={{
+            all: "All Time",
+            "24hours": "Last 24 Hours",
+            "7days": "Last 7 Days",
+            "30days": "Last 30 Days",
+          }}
+          className="w-full sm:w-[140px]"
+        >
           <Select.Option value="all">All Time</Select.Option>
           <Select.Option value="24hours">Last 24 Hours</Select.Option>
           <Select.Option value="7days">Last 7 Days</Select.Option>
           <Select.Option value="30days">Last 30 Days</Select.Option>
         </Select>
 
-        <Select aria-label="Filter by status" value={status} onValueChange={value => { if (value) onStatusChange(value); }} items={{ all: "All Status", completed: "Completed", failed: "Failed", running: "Running", pending: "Pending" }} className="w-full sm:w-[130px]">
+        <Select
+          aria-label="Filter by status"
+          value={status}
+          onValueChange={(value) => {
+            if (value) onStatusChange(value);
+          }}
+          items={{
+            all: "All Status",
+            completed: "Completed",
+            failed: "Failed",
+            running: "Running",
+            pending: "Pending",
+          }}
+          className="w-full sm:w-[130px]"
+        >
           <Select.Option value="all">All Status</Select.Option>
           <Select.Option value="completed">Completed</Select.Option>
           <Select.Option value="failed">Failed</Select.Option>
@@ -65,7 +94,24 @@ export function HistoryFilters({
           <Select.Option value="pending">Pending</Select.Option>
         </Select>
 
-        <Select aria-label="Filter by database engine" value={databaseType} onValueChange={value => { if (value) onDatabaseTypeChange(value); }} items={{ all: "All engines", mysql: "MySQL", postgresql: "PostgreSQL", mongodb: "MongoDB", sqlite: "SQLite", d1: "Cloudflare D1", mariadb: "MariaDB", redis: "Redis" }} className="w-full sm:w-[140px]">
+        <Select
+          aria-label="Filter by database engine"
+          value={databaseType}
+          onValueChange={(value) => {
+            if (value) onDatabaseTypeChange(value);
+          }}
+          items={{
+            all: "All engines",
+            mysql: "MySQL",
+            postgresql: "PostgreSQL",
+            mongodb: "MongoDB",
+            sqlite: "SQLite",
+            d1: "Cloudflare D1",
+            mariadb: "MariaDB",
+            redis: "Redis",
+          }}
+          className="w-full sm:w-[140px]"
+        >
           <Select.Option value="all">All engines</Select.Option>
           <Select.Option value="mysql">MySQL</Select.Option>
           <Select.Option value="postgresql">PostgreSQL</Select.Option>
@@ -76,16 +122,37 @@ export function HistoryFilters({
           <Select.Option value="redis">Redis</Select.Option>
         </Select>
 
-        <Select aria-label="Filter by restore check" value={verification} onValueChange={value => { if (value) onVerificationChange(value); }} items={{ all: "Restore checks", passed: "Verified", failed: "Failed", pending: "Running", skipped: "Not checked" }} className="w-full sm:w-[145px]">
+        <Select
+          aria-label="Filter by restore check"
+          value={verification}
+          onValueChange={(value) => {
+            if (value) onVerificationChange(value);
+          }}
+          items={{
+            all: "Restore checks",
+            passed: "Verified",
+            failed: "Failed",
+            pending: "Running",
+            skipped: "Not checked",
+          }}
+          className="w-full sm:w-[145px]"
+        >
           <Select.Option value="all">Restore checks</Select.Option>
           <Select.Option value="passed">Verified</Select.Option>
           <Select.Option value="failed">Failed</Select.Option>
           <Select.Option value="pending">Running</Select.Option>
           <Select.Option value="skipped">Not checked</Select.Option>
         </Select>
-        {active && <Button variant="ghost" size="sm" onClick={onReset} className="w-full sm:w-auto">
-          Clear filters
-        </Button>}
+        {active && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onReset}
+            className="w-full sm:w-auto"
+          >
+            Clear filters
+          </Button>
+        )}
       </div>
     </div>
   );

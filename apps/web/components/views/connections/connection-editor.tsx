@@ -28,7 +28,7 @@ export function ConnectionEditor({ id }: { id?: string }) {
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         {id ? "Back to connection" : "All connections"}
       </Link>
-      <div className="mx-auto max-w-[720px]">
+      <div className="mx-auto max-w-[840px]">
         <PageHeader title={id ? "Edit connection" : "Add connection"} />
         {id && isLoading ? (
           <div className="max-w-[720px] space-y-6">

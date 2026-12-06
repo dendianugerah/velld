@@ -12,6 +12,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { useConnections } from "@/hooks/use-connections";
 import { typeLabels } from "@/types/base";
 import { ConnectionsTable } from "./connection-list/connections-table";
+import { BackupIllustration } from "@/components/ui/backup-illustration";
 
 export function ConnectionsList() {
   const { connections, isLoading, error, refetch } = useConnections();
@@ -49,7 +50,7 @@ export function ConnectionsList() {
         }
       />
       {(isLoading || !!connections?.length) && (
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row">
           <div className="relative min-w-0 flex-1 sm:max-w-sm">
             <Search
               className="pointer-events-none absolute start-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -100,13 +101,14 @@ export function ConnectionsList() {
       ) : filtered.length ? (
         <ConnectionsTable connections={filtered} />
       ) : (
-        <div className="rounded-lg border border-dashed px-5 py-14 text-center">
-          <h2 className="text-sm font-semibold">
+        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-xl border bg-muted/25 px-5 py-12 text-center">
+          <BackupIllustration className="mb-5 w-[180px] max-w-full" />
+          <h2 className="text-xl font-semibold tracking-[-0.035em]">
             {connections?.length ? "No matches" : "No connections yet"}
           </h2>
           {!connections?.length && (
             <p className="mt-2 text-[13px] text-muted-foreground">
-              Add a PostgreSQL, MySQL, MongoDB, or Cloudflare D1 database.
+              Connect a database to start backing it up.
             </p>
           )}
           <div className="mt-5">

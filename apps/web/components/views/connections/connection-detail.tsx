@@ -12,7 +12,11 @@ import { useConnection, useConnections } from "@/hooks/use-connections";
 import { useBackup } from "@/hooks/use-backup";
 import { typeLabels } from "@/types/base";
 import { formatSize } from "@/lib/helper";
-import { connectionDetailState, connectionTime, scheduleLabel } from "./connection-utils";
+import {
+  connectionDetailState,
+  connectionTime,
+  scheduleLabel,
+} from "./connection-utils";
 import { cn } from "@/lib/utils";
 import { DatabaseSelection } from "./database-selection";
 import { ScheduleForm } from "./connection-list/schedule-form";
@@ -70,22 +74,39 @@ export function ConnectionDetail({ id }: { id: string }) {
         </div>
       ) : state.kind !== "ready" ? (
         <div role="alert" className="mx-auto max-w-[720px] space-y-4 text-sm">
-          <h1 className="text-xl font-semibold">{state.kind === "not-found" ? "Connection not found" : "Couldn’t load this connection"}</h1>
+          <h1 className="text-xl font-semibold">
+            {state.kind === "not-found"
+              ? "Connection not found"
+              : "Couldn’t load this connection"}
+          </h1>
           {state.kind === "retry" && (
-            <Button variant="secondary" disabled={detail.isFetching} onClick={() => detail.refetch()}>
+            <Button
+              variant="secondary"
+              disabled={detail.isFetching}
+              onClick={() => detail.refetch()}
+            >
               Try again
             </Button>
           )}
         </div>
       ) : (
-        <div className="mx-auto max-w-[720px]">
+        <div className="mx-auto max-w-[880px]">
           {state.refreshFailed && (
             <div className="mb-5 flex flex-wrap items-center gap-3 text-sm">
-              <p role="status">Couldn’t refresh this connection. Showing the last loaded details.</p>
-              <Button variant="secondary" disabled={detail.isFetching} onClick={() => detail.refetch()}>Try again</Button>
+              <p role="status">
+                Couldn’t refresh this connection. Showing the last loaded
+                details.
+              </p>
+              <Button
+                variant="secondary"
+                disabled={detail.isFetching}
+                onClick={() => detail.refetch()}
+              >
+                Try again
+              </Button>
             </div>
           )}
-          <header className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
+          <header className="flex flex-col justify-between gap-6 border-b pb-7 sm:flex-row sm:items-center">
             <div className="flex min-w-0 items-center gap-4">
               <DatabaseMark type={state.connection.type} />
               <div className="min-w-0">
@@ -96,11 +117,16 @@ export function ConnectionDetail({ id }: { id: string }) {
                   {typeLabels[state.connection.type] ?? state.connection.type}
                   {isSQLite
                     ? ` · ${state.connection.database_name || state.connection.host}`
-                    : !isD1 && ` · ${state.connection.host}:${state.connection.port}`}
+                    : !isD1 &&
+                      ` · ${state.connection.host}:${state.connection.port}`}
                 </p>
               </div>
             </div>
-            <Button onClick={() => createBackup(id)} disabled={isCreating}>
+            <Button
+              className="tactile-button"
+              onClick={() => createBackup(id)}
+              disabled={isCreating}
+            >
               {isCreating ? "Starting backup…" : "Back up now"}
             </Button>
           </header>
@@ -121,12 +147,21 @@ export function ConnectionDetail({ id }: { id: string }) {
             ))}
           </nav>
           <div hidden={section !== "overview"} className="space-y-10">
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-6 rounded-lg border px-5 py-6 sm:grid-cols-3">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-6 rounded-xl border bg-muted/35 px-6 py-6 sm:grid-cols-3">
               <Stat
                 label="Last backup"
-                value={state.schedule || state.lastBackup ? connectionTime(state.lastBackup) : "Unavailable"}
+                value={
+                  state.schedule || state.lastBackup
+                    ? connectionTime(state.lastBackup)
+                    : "Unavailable"
+                }
               />
-              <Stat label="Backup schedule" value={state.schedule ? scheduleLabel(state.schedule) : "Unavailable"} />
+              <Stat
+                label="Backup schedule"
+                value={
+                  state.schedule ? scheduleLabel(state.schedule) : "Unavailable"
+                }
+              />
               <Stat
                 label="Database size"
                 value={
@@ -157,10 +192,14 @@ export function ConnectionDetail({ id }: { id: string }) {
                   key={`${id}:${state.schedule.backup_enabled}:${state.schedule.cron_schedule}:${state.schedule.retention_days}:${state.schedule.s3_cleanup_on_retention}`}
                   connection={state.schedule}
                 />
-              ) : list.isLoading ? <Skeleton className="h-24 w-full" /> : (
+              ) : list.isLoading ? (
+                <Skeleton className="h-24 w-full" />
+              ) : (
                 <div className="space-y-3 text-sm">
                   <p role="status">Couldn’t load the backup schedule.</p>
-                  <Button variant="secondary" onClick={() => list.refetch()}>Try again</Button>
+                  <Button variant="secondary" onClick={() => list.refetch()}>
+                    Try again
+                  </Button>
                 </div>
               )}
             </div>
@@ -215,15 +254,19 @@ export function ConnectionDetail({ id }: { id: string }) {
                   Edit connection
                 </Link>
               </div>
-              <dl className="mt-5 divide-y rounded-lg border px-5">
+              <dl className="mt-5 divide-y rounded-xl border px-5 sm:px-6">
                 <Config
                   label="Engine"
-                  value={typeLabels[state.connection.type] ?? state.connection.type}
+                  value={
+                    typeLabels[state.connection.type] ?? state.connection.type
+                  }
                 />
                 {isSQLite ? (
                   <Config
                     label="File path"
-                    value={state.connection.database_name || state.connection.host}
+                    value={
+                      state.connection.database_name || state.connection.host
+                    }
                   />
                 ) : isD1 ? (
                   <>
@@ -239,7 +282,10 @@ export function ConnectionDetail({ id }: { id: string }) {
                 ) : (
                   <>
                     <Config label="Host" value={state.connection.host} />
-                    <Config label="Port" value={String(state.connection.port)} />
+                    <Config
+                      label="Port"
+                      value={String(state.connection.port)}
+                    />
                     <Config
                       label="Username"
                       value={state.connection.username || "Not set"}
@@ -294,7 +340,9 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-2 break-words text-sm font-medium">{value}</dd>
+      <dd className="mt-2 break-words text-[17px] font-medium tracking-[-0.025em]">
+        {value}
+      </dd>
     </div>
   );
 }

@@ -23,7 +23,7 @@ import { BackupStatus } from "@/components/ui/backup-status";
 import { PageHeader } from "@/components/layout/page-header";
 import { AddConnectionDialog } from "@/components/views/connections/add-connection-dialog";
 import { scheduleLabel } from "@/components/views/connections/connection-utils";
-import { BackupIllustration } from "./backup-illustration";
+import { BackupIllustration } from "@/components/ui/backup-illustration";
 
 function relativeTime(value?: string) {
   if (!value) return "No backups yet";

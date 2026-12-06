@@ -7,35 +7,132 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
-export function SettingsSection({ id, title, description, isLoading, error, children }: { id: string; title: string; description?: string; isLoading?: boolean; error?: unknown; children: ReactNode }) {
-  return <section id={id} className="scroll-mt-20" aria-labelledby={`${id}-heading`}>
-    <h2 id={`${id}-heading`} className="text-xl font-semibold tracking-[-0.025em]">{title}</h2>
-    {description && <p className="mt-1.5 text-sm text-muted-foreground">{description}</p>}
-    {error ? <p role="alert" className="mt-3 text-sm text-destructive">Couldn’t load {title.toLowerCase()} settings. Please try again.</p>
-      : isLoading ? <SettingsCard>{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</SettingsCard>
-      : children}
-  </section>;
+export function SettingsSection({
+  id,
+  title,
+  description,
+  isLoading,
+  error,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: string;
+  isLoading?: boolean;
+  error?: unknown;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="scroll-mt-20" aria-labelledby={`${id}-heading`}>
+      <h2
+        id={`${id}-heading`}
+        className="text-[18px] font-semibold tracking-[-0.035em]"
+      >
+        {title}
+      </h2>
+      {description && (
+        <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+          {description}
+        </p>
+      )}
+      {error ? (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          Couldn’t load {title.toLowerCase()} settings. Please try again.
+        </p>
+      ) : isLoading ? (
+        <SettingsCard>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-10" />
+          ))}
+        </SettingsCard>
+      ) : (
+        children
+      )}
+    </section>
+  );
 }
 
-export function SettingsCard({ className, children }: { className?: string; children: ReactNode }) {
-  return <LayerCard className="mt-7 rounded-lg shadow-none"><div className={cn("space-y-6 p-5", className)}>{children}</div></LayerCard>;
+export function SettingsCard({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <LayerCard className="form-surface mt-5 shadow-none">
+      <div className={cn("space-y-6 p-5 sm:p-6", className)}>{children}</div>
+    </LayerCard>
+  );
 }
 
-export function SettingsSwitch({ id, label, description, icon, className, ...props }: React.ComponentProps<typeof Switch> & { id: string; label: string; description?: string; icon?: ReactNode }) {
-  return <div className={cn("flex items-center justify-between gap-4", className)}>
-    <div className="flex items-center gap-3">
-      {icon && <div className="rounded-md bg-muted p-2 text-muted-foreground [&_svg]:h-4 [&_svg]:w-4">{icon}</div>}
-      <div className="space-y-1">
-        <Label htmlFor={id} className="text-sm font-medium">{label}</Label>
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
+export function SettingsSwitch({
+  id,
+  label,
+  description,
+  icon,
+  className,
+  ...props
+}: React.ComponentProps<typeof Switch> & {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: ReactNode;
+}) {
+  return (
+    <div className={cn("flex items-center justify-between gap-4", className)}>
+      <div className="flex items-center gap-3">
+        {icon && (
+          <div className="rounded-md bg-muted p-2 text-muted-foreground [&_svg]:h-4 [&_svg]:w-4">
+            {icon}
+          </div>
+        )}
+        <div className="space-y-1">
+          <Label htmlFor={id} className="text-[13px] font-medium">
+            {label}
+          </Label>
+          {description && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
+        </div>
       </div>
+      <Switch id={id} aria-label={label} {...props} />
     </div>
-    <Switch id={id} aria-label={label} {...props} />
-  </div>;
+  );
 }
 
-export function SettingsInput({ id, label, hint, env, ...props }: InputProps & { id: string; label: string; hint?: string; env?: boolean }) {
-  return <FormField id={id} hint={hint} label={<>{label}{env && <span className="ml-2 text-xs text-muted-foreground">(env var)</span>}</>}>
-    <FormInput id={id} aria-label={label} aria-describedby={hint ? `${id}-hint` : undefined} disabled={env} className={env ? "bg-muted cursor-not-allowed" : undefined} {...props} />
-  </FormField>;
+export function SettingsInput({
+  id,
+  label,
+  hint,
+  env,
+  ...props
+}: InputProps & { id: string; label: string; hint?: string; env?: boolean }) {
+  return (
+    <FormField
+      id={id}
+      hint={hint}
+      label={
+        <>
+          {label}
+          {env && (
+            <span className="ml-2 text-xs text-muted-foreground">
+              (env var)
+            </span>
+          )}
+        </>
+      }
+    >
+      <FormInput
+        id={id}
+        aria-label={label}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        disabled={env}
+        className={env ? "bg-muted cursor-not-allowed" : undefined}
+        {...props}
+      />
+    </FormField>
+  );
 }

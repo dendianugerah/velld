@@ -15,7 +15,11 @@ export function LoginForm() {
 
   const { mutate: login, isPending, error } = useLogin();
   const invalidCredentials = error instanceof ApiError && error.status === 401;
-  const feedbackId = error ? "login-error" : isPending ? "login-status" : undefined;
+  const feedbackId = error
+    ? "login-error"
+    : isPending
+      ? "login-status"
+      : undefined;
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData({
@@ -66,15 +70,18 @@ export function LoginForm() {
 
       {error && (
         <p id="login-error" role="alert" className="text-sm text-destructive">
-          {invalidCredentials ? "Incorrect username or password." : error.message || "Couldn’t sign in. Try again."}
+          {invalidCredentials
+            ? "Incorrect username or password."
+            : error.message || "Couldn’t sign in. Try again."}
         </p>
       )}
-      <p id="login-status" role="status" className="sr-only">{isPending ? "Signing in…" : ""}</p>
+      <p id="login-status" role="status" className="sr-only">
+        {isPending ? "Signing in…" : ""}
+      </p>
 
-      <Button className="w-full" type="submit" disabled={isPending}>
+      <Button className="h-10 w-full" type="submit" disabled={isPending}>
         {isPending ? "Signing in..." : "Sign in"}
       </Button>
-
     </form>
   );
 }

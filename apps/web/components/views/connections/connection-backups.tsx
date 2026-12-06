@@ -32,7 +32,7 @@ export function ConnectionBackups({ connectionId }: { connectionId: string }) {
           View backup history
         </Link>
       </div>
-      <LayerCard className="overflow-hidden rounded-lg shadow-none">
+      <LayerCard className="data-surface shadow-none">
         {isLoading ? (
           <div className="space-y-4 p-5" aria-label="Loading backups">
             <Skeleton className="h-10 w-full" />

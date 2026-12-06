@@ -1,6 +1,20 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { FieldHelp } from "@/components/ui/field-help";
 import { recoveryError } from "./history/recovery-error";
 
@@ -16,9 +30,15 @@ export function useInitialRecoveryData<T>(
     const controller = new AbortController();
     const { signal } = controller;
     load(key, signal)
-      .then(result => { if (!signal.aborted) setData(result); })
-      .catch(err => { if (!signal.aborted) setError(recoveryError(err, fallback)); })
-      .finally(() => { if (!signal.aborted) setLoading(false); });
+      .then((result) => {
+        if (!signal.aborted) setData(result);
+      })
+      .catch((err) => {
+        if (!signal.aborted) setError(recoveryError(err, fallback));
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
     return () => controller.abort();
   }, [key, load, setError, fallback]);
   return { data, setData, loading };
@@ -66,14 +86,34 @@ export async function copyRecoveryOutput(
   }
 }
 
-export function RecoveryAlert({ children, preserveWhitespace = false }: { children: ReactNode; preserveWhitespace?: boolean }) {
-  const className = preserveWhitespace ? "whitespace-pre-wrap break-words text-sm text-destructive" : "text-sm text-destructive";
-  return <p role="alert" className={className}>{children}</p>;
+export function RecoveryAlert({
+  children,
+  preserveWhitespace = false,
+}: {
+  children: ReactNode;
+  preserveWhitespace?: boolean;
+}) {
+  const className = preserveWhitespace
+    ? "whitespace-pre-wrap break-words text-sm text-destructive"
+    : "text-sm text-destructive";
+  return (
+    <p role="alert" className={className}>
+      {children}
+    </p>
+  );
 }
 
 export function RecoveryDialogLayout({
-  inline, onClose, closeDisabled = false, onCloseAutoFocus, heading,
-  dialogTitle = heading.title, description, finished, actions, children,
+  inline,
+  onClose,
+  closeDisabled = false,
+  onCloseAutoFocus,
+  heading,
+  dialogTitle = heading.title,
+  description,
+  finished,
+  actions,
+  children,
 }: {
   inline: boolean;
   onClose: () => void;
@@ -95,7 +135,9 @@ export function RecoveryDialogLayout({
             <FieldHelp label={heading.helpLabel}>{heading.help}</FieldHelp>
           </div>
           {heading.notice && (
-            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{heading.notice}</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+              {heading.notice}
+            </p>
           )}
         </div>
       ) : (
@@ -115,10 +157,18 @@ export function RecoveryDialogLayout({
       </DialogFooter>
     </>
   );
-  if (inline) return <div className="space-y-5">{content}</div>;
+  if (inline)
+    return <div className="form-surface space-y-5 p-5 sm:p-6">{content}</div>;
   return (
-    <Dialog open onOpenChange={open => { if (!open && !closeDisabled) onClose(); }}>
-      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>{content}</DialogContent>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !closeDisabled) onClose();
+      }}
+    >
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+        {content}
+      </DialogContent>
     </Dialog>
   );
 }

@@ -18,6 +18,8 @@ import { connectionError } from "@/lib/connection-form";
 import { typeLabels, type DatabaseType } from "@/types/base";
 import { ConnectionForm } from "./connection-form";
 import { ConnectionInput } from "./connection-input";
+import { DatabaseMark } from "@/components/ui/database-mark";
+import { Check, Container, Link2, SlidersHorizontal } from "lucide-react";
 
 const engines = { ...typeLabels, mysql: "MySQL / MariaDB" };
 
@@ -65,7 +67,11 @@ export function AddConnectionForm({
         if (save) return (await importDockerDatabase(containerId, input)).id;
         await testDockerDatabase(containerId, input);
       } else {
-        const input = { name: name.trim(), type: engine, connection_url: isSQLite ? url.trim() : url };
+        const input = {
+          name: name.trim(),
+          type: engine,
+          connection_url: isSQLite ? url.trim() : url,
+        };
         if (save) return (await saveConnection(input)).id;
         await testConnection(input);
       }
@@ -98,41 +104,50 @@ export function AddConnectionForm({
 
   return (
     <div className="space-y-5 pb-8">
-      <FormField id="add-engine" label="Database engine">
-        <Select
-          id="add-engine"
-          aria-label="Database engine"
-          className="w-full"
-          value={engine}
-          disabled={action.isPending}
-          items={engines}
-          onValueChange={(value) => {
-            if (!value) return;
-            changed();
-            setEngine(value);
-            setUrl("");
-            setContainerId("");
-            setDatabase("");
-          }}
-        >
-          {Object.entries(engines).map(
-            ([value, label]) => (
-              <Select.Option key={value} value={value}>
+      <fieldset disabled={action.isPending}>
+        <legend className="mb-3 text-[13px] font-medium">
+          Database engine
+        </legend>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {Object.entries(engines).map(([value, label]) => (
+            <label key={value} className="relative cursor-pointer">
+              <input
+                type="radio"
+                name="database-engine"
+                value={value}
+                checked={engine === value}
+                className="peer sr-only"
+                onChange={() => {
+                  changed();
+                  setEngine(value as DatabaseType);
+                  setUrl("");
+                  setContainerId("");
+                  setDatabase("");
+                }}
+              />
+              <span className="flex h-full min-h-[100px] flex-col items-center justify-center gap-2.5 rounded-xl border border-border bg-card p-3 text-center text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/40 peer-checked:border-primary/40 peer-checked:bg-primary/5 peer-checked:text-foreground peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-50">
+                <DatabaseMark type={value} small />
                 {label}
-              </Select.Option>
-            ),
-          )}
-        </Select>
-      </FormField>
+              </span>
+              {engine === value && (
+                <Check
+                  className="pointer-events-none absolute end-2 top-2 h-3 w-3 text-primary"
+                  aria-hidden="true"
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       {engine !== "d1" && !isSQLite && (
         <fieldset disabled={action.isPending}>
           <SegmentedControl
             label="Connection method"
             value={method}
             options={[
-              { value: "url", label: "Connection URL" },
-              { value: "docker", label: "Docker" },
-              { value: "manual", label: "Details" },
+              { value: "url", label: "Connection URL", icon: Link2 },
+              { value: "docker", label: "Docker", icon: Container },
+              { value: "manual", label: "Details", icon: SlidersHorizontal },
             ]}
             onChange={(value) => {
               changed();
@@ -156,7 +171,7 @@ export function AddConnectionForm({
             run(tested);
           }}
         >
-          <LayerCard className="rounded-lg p-5 shadow-none sm:p-6">
+          <LayerCard className="form-surface p-5 shadow-none sm:p-6">
             <fieldset disabled={action.isPending} className="min-w-0 space-y-5">
               {isDocker && (
                 <FormField id="add-container" label="Docker container">
@@ -203,20 +218,25 @@ export function AddConnectionForm({
                   </div>
                   {!discovery.isFetching && !containers.length && (
                     <p role="status" className="text-sm text-muted-foreground">
-                      {discovery.isError || discovery.data?.hint
-                        ? <>
-                            Docker discovery unavailable.{" "}
-                            <a
-                              href="https://velld.vercel.app/docs/troubleshooting#docker-discovery-is-unavailable"
-                              target="_blank"
-                              rel="noreferrer"
-                              className="underline"
-                            >
-                              Docker setup help
-                              <span className="sr-only"> (opens in a new tab)</span>
-                            </a>
-                          </>
-                        : "No matching containers."}
+                      {discovery.isError || discovery.data?.hint ? (
+                        <>
+                          Docker discovery unavailable.{" "}
+                          <a
+                            href="https://velld.vercel.app/docs/troubleshooting#docker-discovery-is-unavailable"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline"
+                          >
+                            Docker setup help
+                            <span className="sr-only">
+                              {" "}
+                              (opens in a new tab)
+                            </span>
+                          </a>
+                        </>
+                      ) : (
+                        "No matching containers."
+                      )}
                     </p>
                   )}
                 </FormField>
@@ -240,7 +260,9 @@ export function AddConnectionForm({
                   required
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={isSQLite ? "/path/to/database.db" : placeholders[engine]}
+                  placeholder={
+                    isSQLite ? "/path/to/database.db" : placeholders[engine]
+                  }
                   value={url}
                   onChange={(event) => {
                     changed();

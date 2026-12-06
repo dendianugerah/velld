@@ -99,8 +99,8 @@ export function ScheduleForm({ connection }: { connection: Connection }) {
   }
 
   const form = (
-    <form onSubmit={submit} className="space-y-6">
-      <div className="flex items-center justify-between gap-6 rounded-xl bg-muted/70 p-4">
+    <form onSubmit={submit} className="form-surface space-y-6 p-5 sm:p-6">
+      <div className="flex items-center justify-between gap-6 rounded-lg border bg-muted/35 p-4">
         <div>
           <Label htmlFor="schedule-enabled">Automatic backups</Label>
         </div>

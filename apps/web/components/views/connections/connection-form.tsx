@@ -134,7 +134,7 @@ export function ConnectionForm({
             {...text("name")}
           />
         </div>
-        <LayerCard className="rounded-lg p-5 shadow-none sm:p-6">
+        <LayerCard className="form-surface p-5 shadow-none sm:p-6">
           <section aria-label="Connection details" className="space-y-5">
             {connection && !isD1 && !isSQLite && (
               <SegmentedControl

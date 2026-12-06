@@ -53,6 +53,7 @@
   .workspace-panel { box-shadow: 0 1px 3px hsl(var(--overlay) / 0.025); }
   .data-surface { border: 1px solid hsl(var(--border)); border-radius: 12px; overflow: hidden; }
   .table-heading { background: hsl(var(--muted) / 0.65); color: hsl(var(--muted-foreground)); font-size: 11px; }
+  .form-surface { border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--card)); }
   .tactile-button {
     background: linear-gradient(180deg, color-mix(in oklch, var(--brand), white 10%), var(--brand));
     border-color: color-mix(in oklch, var(--brand), black 12%);
