@@ -261,9 +261,9 @@ func (s *BackupService) recoverAt(ctx context.Context, conn *connection.StoredCo
 	}, nil
 }
 
-func (s *BackupService) recoverySource(conn *connection.StoredConnection) (connection.StoredConnection, func(), error) {
+func (s *BackupService) recoverySource(ctx context.Context, conn *connection.StoredConnection) (connection.StoredConnection, func(), error) {
 	effective := *conn
-	tunnel, host, port, err := s.setupSSHTunnelIfNeeded(conn)
+	tunnel, host, port, err := s.setupSSHTunnelIfNeeded(ctx, conn)
 	if err != nil {
 		return effective, nil, err
 	}

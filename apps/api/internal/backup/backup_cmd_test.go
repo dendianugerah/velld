@@ -56,6 +56,26 @@ func TestDumpHonorsOperationCancellation(t *testing.T) {
 	}
 }
 
+func TestBackupSSHTunnelHonorsOperationCancellation(t *testing.T) {
+	t.Setenv("VELLD_DATA_ALLOWED_HOSTS", "127.0.0.1")
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(knownHosts, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VELLD_SSH_KNOWN_HOSTS", knownHosts)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	s := &BackupService{}
+	tunnel, _, _, err := s.setupSSHTunnelIfNeeded(ctx, &connection.StoredConnection{
+		SSHEnabled: true, SSHHost: "127.0.0.1", SSHPort: 1, SSHUsername: "test-user", SSHPassword: "test-password",
+		Host: "127.0.0.1", Port: 5432,
+	})
+	if !errors.Is(err, context.Canceled) || tunnel != nil {
+		t.Fatalf("cancelled SSH startup: tunnel = %v, error = %v", tunnel, err)
+	}
+}
+
 func useTestClientDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

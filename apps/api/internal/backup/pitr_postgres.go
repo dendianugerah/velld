@@ -42,7 +42,7 @@ func (s *BackupService) capturePostgresBaseline(ctx context.Context, conn *conne
 	if _, err := postgresRecoveryArchive(conn); err != nil {
 		return err
 	}
-	source, closeSource, err := s.recoverySource(conn)
+	source, closeSource, err := s.recoverySource(ctx, conn)
 	if err != nil {
 		return err
 	}

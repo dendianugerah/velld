@@ -62,7 +62,7 @@ func mysqlRecoveryIdentity(ctx context.Context, db *sql.DB) (id, version string,
 }
 
 func (s *BackupService) captureMySQLBaseline(ctx context.Context, conn *connection.StoredConnection, dir string, base *recoveryBaseline) error {
-	source, closeSource, err := s.recoverySource(conn)
+	source, closeSource, err := s.recoverySource(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func (s *BackupService) archiveMySQL(ctx context.Context, conn *connection.Store
 	if base.Database != conn.DatabaseName || base.Engine != conn.Type {
 		return recoveryInputError("Remove the recovery baseline before preparing a different source")
 	}
-	source, closeSource, err := s.recoverySource(conn)
+	source, closeSource, err := s.recoverySource(ctx, conn)
 	if err != nil {
 		return err
 	}

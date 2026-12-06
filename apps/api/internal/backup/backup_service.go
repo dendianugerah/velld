@@ -109,7 +109,7 @@ func (s *BackupService) runBackupDatabases(ctx context.Context, conn *connection
 	setupErr := s.verifyBackupTools(conn.Type)
 	effective := *conn
 	if setupErr == nil {
-		tunnel, host, port, err := s.setupSSHTunnelIfNeeded(conn)
+		tunnel, host, port, err := s.setupSSHTunnelIfNeeded(ctx, conn)
 		setupErr = err
 		if tunnel != nil {
 			defer tunnel.Stop()

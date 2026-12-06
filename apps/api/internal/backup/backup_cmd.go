@@ -107,7 +107,7 @@ func (s *BackupService) findDatabaseBinaryPath(dbType string) string {
 	return ""
 }
 
-func (s *BackupService) setupSSHTunnelIfNeeded(conn *connection.StoredConnection) (*connection.SSHTunnel, string, int, error) {
+func (s *BackupService) setupSSHTunnelIfNeeded(ctx context.Context, conn *connection.StoredConnection) (*connection.SSHTunnel, string, int, error) {
 	if !conn.SSHEnabled {
 		return nil, conn.Host, conn.Port, nil
 	}
@@ -125,7 +125,7 @@ func (s *BackupService) setupSSHTunnelIfNeeded(conn *connection.StoredConnection
 		return nil, "", 0, fmt.Errorf("failed to create SSH tunnel: %w", err)
 	}
 
-	if err := tunnel.Start(); err != nil {
+	if err := tunnel.StartContext(ctx); err != nil {
 		return nil, "", 0, fmt.Errorf("failed to start SSH tunnel: %w", err)
 	}
 

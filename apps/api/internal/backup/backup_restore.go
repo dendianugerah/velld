@@ -81,9 +81,9 @@ func (s *BackupService) executeRestore(ctx context.Context, conn *connection.Sto
 		return nil, err
 	}
 
-	tunnel, effectiveHost, effectivePort, err := s.setupSSHTunnelIfNeeded(conn)
+	tunnel, effectiveHost, effectivePort, err := s.setupSSHTunnelIfNeeded(ctx, conn)
 	if err != nil {
-		return nil, fmt.Errorf("failed to setup SSH tunnel: %v", err)
+		return nil, fmt.Errorf("failed to setup SSH tunnel: %w", err)
 	}
 	if tunnel != nil {
 		defer tunnel.Stop()

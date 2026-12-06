@@ -119,7 +119,7 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 	if req.TargetLive {
 		live := *conn
 		live.DatabaseName = backupDatabaseName(source, conn)
-		tunnel, host, port, err := s.setupSSHTunnelIfNeeded(&live)
+		tunnel, host, port, err := s.setupSSHTunnelIfNeeded(ctx, &live)
 		if err != nil {
 			return "", fmt.Errorf("Could not open the live database SSH tunnel: %w", err)
 		}
