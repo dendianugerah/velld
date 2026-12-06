@@ -169,3 +169,130 @@ func TestValidateSelectedDatabases(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionRepositoryCRUD(t *testing.T) {
+	repo := newTestConnectionRepo(t)
+	owner := addConnectionUser(t, repo, "owner")
+	other := addConnectionUser(t, repo, "other")
+
+	orig := StoredConnection{
+		ID:                   "conn-1",
+		Name:                 "prod-pg",
+		Type:                 "postgresql",
+		Host:                 "db.internal",
+		Port:                 5432,
+		Username:             "admin",
+		Password:             "s3cr3t",
+		DatabaseName:         "app",
+		MongoAuthSource:      "admin",
+		D1AccountID:          "acc-1",
+		D1DatabaseID:         "db-1",
+		D1APIToken:           "tok-1",
+		SSL:                  true,
+		SSHEnabled:           true,
+		SSHHost:              "bastion",
+		SSHPort:              2222,
+		SSHUsername:          "ops",
+		SSHPassword:          "ssh-pass",
+		SSHPrivateKey:        "ssh-key",
+		S3CleanupOnRetention: true,
+		CreatedAt:            "2026-12-01 00:00:00",
+		UpdatedAt:            "2026-12-01 00:00:00",
+		UserID:               owner,
+		Status:               "active",
+		DatabaseSize:         1024,
+	}
+	if err := repo.Save(orig); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetConnection(orig.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != orig.Username || got.Password != orig.Password ||
+		got.SSHPassword != orig.SSHPassword || got.SSHPrivateKey != orig.SSHPrivateKey ||
+		got.D1APIToken != orig.D1APIToken || !got.SSL || !got.SSHEnabled || !got.S3CleanupOnRetention ||
+		got.MongoAuthSource != orig.MongoAuthSource || got.D1AccountID != orig.D1AccountID ||
+		got.D1DatabaseID != orig.D1DatabaseID || got.DatabaseSize != orig.DatabaseSize {
+		t.Fatalf("unexpected saved connection: %+v", got)
+	}
+
+	// Wrong owner update must return sql.ErrNoRows.
+	wrongOwner := orig
+	wrongOwner.UserID = other
+	if err := repo.Update(wrongOwner); err != sql.ErrNoRows {
+		t.Fatalf("wrong owner update: got %v, want sql.ErrNoRows", err)
+	}
+
+	// Update fields and clear optional credentials + booleans.
+	updated := orig
+	updated.Name = "prod-pg-v2"
+	updated.Password = "new-pass"
+	updated.SSHPassword = ""
+	updated.SSHPrivateKey = ""
+	updated.D1APIToken = ""
+	updated.SSL = false
+	updated.SSHEnabled = false
+	updated.S3CleanupOnRetention = false
+	updated.DatabaseSize = 2048
+	if err := repo.Update(updated); err != nil {
+		t.Fatal(err)
+	}
+	got, err = repo.GetOwnedConnection(orig.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "prod-pg-v2" || got.Password != "new-pass" ||
+		got.SSHPassword != "" || got.SSHPrivateKey != "" || got.D1APIToken != "" ||
+		got.SSL || got.SSHEnabled || got.S3CleanupOnRetention || got.DatabaseSize != 2048 ||
+		got.CreatedAt != orig.CreatedAt {
+		t.Fatalf("unexpected updated connection: %+v", got)
+	}
+
+	// ListByUserID scans nullable schedule/backup fields cleanly (both NULL and non-NULL).
+	items, err := repo.ListByUserID(owner)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListByUserID: len=%d err=%v", len(items), err)
+	}
+	if items[0].LastBackupTime != nil || items[0].CronSchedule != nil ||
+		items[0].RetentionDays != nil || items[0].RetentionCount != nil ||
+		items[0].S3CleanupOnRetention {
+		t.Fatalf("unexpected list item with null schedule/backup: %+v", items[0])
+	}
+	if _, err := repo.db.Exec(
+		`INSERT INTO backup_schedules (id, connection_id, cron_schedule, retention_days, retention_count, enabled) VALUES ('s1', ?, '0 2 * * *', 7, 3, true)`,
+		orig.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec(
+		`INSERT INTO backups (id, connection_id, status, completed_time) VALUES ('b1', ?, 'completed', '2026-12-02 02:00:00')`,
+		orig.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	items, err = repo.ListByUserID(owner)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListByUserID populated: len=%d err=%v", len(items), err)
+	}
+	if items[0].LastBackupTime == nil || *items[0].LastBackupTime != "2026-12-02 02:00:00" ||
+		items[0].CronSchedule == nil || *items[0].CronSchedule != "0 2 * * *" ||
+		items[0].RetentionDays == nil || *items[0].RetentionDays != 7 ||
+		items[0].RetentionCount == nil || *items[0].RetentionCount != 3 ||
+		!items[0].BackupEnabled {
+		t.Fatalf("unexpected populated list item: %+v", items[0])
+	}
+
+	if _, err := repo.db.Exec(`DELETE FROM backups WHERE connection_id = ?`, orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec(`DELETE FROM backup_schedules WHERE connection_id = ?`, orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteOwned(orig.ID, other); err != sql.ErrNoRows {
+		t.Fatalf("wrong owner delete: got %v, want sql.ErrNoRows", err)
+	}
+	if err := repo.DeleteOwned(orig.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+}
