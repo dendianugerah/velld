@@ -21,10 +21,10 @@ export function useSettings() {
         description: "Settings updated successfully",
       });
     },
-    onError: () => {
+    onError: (error) => {
       toast({
         title: "Error",
-        description: "Failed to update settings",
+        description: error instanceof Error ? error.message : "Failed to update settings",
         variant: "destructive",
       });
     },

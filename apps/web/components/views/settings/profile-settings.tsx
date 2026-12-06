@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Bell, Cloud, LogOut, UserRound } from "lucide-react";
 import { useProfile } from "@/hooks/use-profile";
 import { logout } from "@/lib/helper";
@@ -11,6 +10,7 @@ import { navigationIconClass, navigationItemClass } from "@/components/layout/na
 import { Skeleton } from "@/components/ui/skeleton";
 import { NotificationSettings } from "./notification-settings";
 import { S3StorageSettings } from "./s3-storage-settings";
+import { SettingsCard, SettingsSection } from "./settings-section";
 
 const sections = [
   { id: "account", label: "Account", icon: UserRound },
@@ -44,20 +44,17 @@ export function ProfileSettings() {
       </nav>
 
       <div className="min-w-0 flex-1 pb-8">
-        <section hidden={section !== "account"} aria-labelledby="account-heading">
-          <h2 id="account-heading" className="text-xl font-semibold tracking-[-0.025em]">Account</h2>
-
-          <LayerCard className="mt-7 rounded-lg shadow-none">
-            <div className="flex items-center gap-4 p-5">
+        <div hidden={section !== "account"}>
+          <SettingsSection id="account" title="Account">
+            <SettingsCard className="flex items-center gap-4 space-y-0">
               <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden="true"><UserRound className="h-5 w-5" strokeWidth={1.7} /></div>
               <div className="min-w-0"><p className="text-xs text-muted-foreground">Username</p>{isLoading ? <Skeleton className="mt-2 h-4 w-32" /> : <p className="mt-1 break-words text-sm font-medium">{profile?.data?.username || "Unavailable"}</p>}</div>
+            </SettingsCard>
+            <div className="mt-8 border-t border-border pt-6">
+              <Button variant="secondary" onClick={logout}><LogOut className="h-4 w-4" aria-hidden="true" />Sign out</Button>
             </div>
-          </LayerCard>
-
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6">
-            <Button variant="secondary" onClick={logout}><LogOut className="h-4 w-4" aria-hidden="true" />Sign out</Button>
-          </div>
-        </section>
+          </SettingsSection>
+        </div>
 
         {/* Keep forms mounted so switching sections doesn't discard unsaved changes. */}
         <div hidden={section !== "storage"}><S3StorageSettings /></div>
