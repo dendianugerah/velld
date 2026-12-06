@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -44,6 +45,21 @@ func (s *SettingsService) GetUserSettingsInternal(userID uuid.UUID) (*UserSettin
 	}
 
 	s.applyDefaults(settings)
+
+	if settings.NotifyWebhook {
+		if settings.WebhookURL == nil || *settings.WebhookURL == "" {
+			settings.NotifyWebhook = false
+		} else if err := ValidateWebhookURL(*settings.WebhookURL); err != nil {
+			log.Printf("Webhook notification disabled for this operation: %v", err)
+			settings.NotifyWebhook = false
+		}
+	}
+	if settings.NotifyEmail {
+		if err := validateSMTPDestination(settings.SMTPHost, settings.SMTPPort); err != nil {
+			log.Printf("Email notification disabled for this operation: %v", err)
+			settings.NotifyEmail = false
+		}
+	}
 
 	return settings, nil
 }
@@ -100,6 +116,11 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 	if req.WebhookURL != nil {
 		settings.WebhookURL = req.WebhookURL
 	}
+	if req.WebhookURL != nil && *req.WebhookURL != "" {
+		if err := ValidateWebhookURL(*req.WebhookURL); err != nil {
+			return nil, err
+		}
+	}
 	if req.Email != nil && !envSMTPFrom {
 		settings.Email = req.Email
 	}
@@ -108,6 +129,13 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 	}
 	if req.SMTPPort != nil && !envSMTPPort {
 		settings.SMTPPort = req.SMTPPort
+	}
+	if req.SMTPHost != nil || req.SMTPPort != nil {
+		effective := *settings
+		s.applyDefaults(&effective)
+		if err := validateSMTPDestination(effective.SMTPHost, effective.SMTPPort); err != nil {
+			return nil, err
+		}
 	}
 	if req.SMTPUsername != nil && !envSMTPUser {
 		settings.SMTPUsername = req.SMTPUsername
@@ -154,6 +182,11 @@ func (s *SettingsService) applyStorageSettings(settings *UserSettings, req *Upda
 		return fmt.Errorf("%w: enter a 32-character hexadecimal Cloudflare account ID", errInvalidStorageSettings)
 	}
 	if req.S3Endpoint != nil {
+		if *req.S3Endpoint != "" && settings.S3Provider != "r2" {
+			if err := validateStorageEndpoint(*req.S3Endpoint); err != nil {
+				return fmt.Errorf("%w: invalid S3 endpoint: %v", errInvalidStorageSettings, err)
+			}
+		}
 		settings.S3Endpoint = req.S3Endpoint
 	}
 	if req.S3Region != nil {

@@ -50,7 +50,7 @@ func (h *SettingsHandler) UpdateSettings(w http.ResponseWriter, r *http.Request)
 
 	settings, err := h.service.UpdateUserSettings(userID, &req)
 	if err != nil {
-		if errors.Is(err, errInvalidStorageSettings) {
+		if errors.Is(err, errInvalidStorageSettings) || errors.Is(err, errInvalidNotificationDestination) {
 			response.SendError(w, http.StatusBadRequest, err.Error())
 			return
 		}

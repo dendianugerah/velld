@@ -48,6 +48,9 @@ func (settings *UserSettings) storageConfig() (objectstorage.S3Config, error) {
 	default:
 		return config, fmt.Errorf("%w: choose S3 or Cloudflare R2", errInvalidStorageSettings)
 	}
+	if err := validateStorageEndpoint(config.Endpoint); err != nil {
+		return config, fmt.Errorf("%w: invalid storage endpoint: %v", errInvalidStorageSettings, err)
+	}
 	if config.Bucket == "" || config.AccessKey == "" || value(settings.S3SecretKey) == "" {
 		return config, fmt.Errorf("%w: enter a bucket name, access key ID, and secret access key", errInvalidStorageSettings)
 	}
