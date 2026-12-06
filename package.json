@@ -14,8 +14,10 @@
     "build:docs": "bun run --cwd docs/web build",
     "check": "bun run check:api && bun run check:web",
     "check:api": "go -C apps/api vet ./... && go -C apps/api test ./...",
+    "check:api:race": "go -C apps/api test -race ./...",
     "check:web": "bun run --cwd apps/web lint && bun run --cwd apps/web typecheck && bun test apps/web && bun run check:dead-code",
-    "check:dead-code": "knip --workspace apps/web --include files,dependencies,unlisted,exports,types"
+    "check:dead-code": "knip --workspace apps/web --include files,dependencies,unlisted,exports,types",
+    "check:docs": "bun test scripts && bun run build:docs && bun scripts/check-docs-links.ts"
   },
   "overrides": {
     "postcss": "^8.5.23",

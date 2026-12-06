@@ -1,37 +1,76 @@
-name: Go Tests
+name: API checks
 
 on:
   push:
-    branches:
-      - 'dendi/**'
+    branches: [develop, 'dendi/**']
+  pull_request:
+    branches: [main, develop, 'dendi/**']
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    name: API / test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/api
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: apps/api/go.mod
+          go-version: '1.25.x'
           cache-dependency-path: apps/api/go.sum
       - run: go vet ./...
       - run: go test ./...
+
+  race:
+    name: API / race
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: apps/api/go.sum
+      - run: go test -race ./...
+
+  integration:
+    name: API / integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      MONGODB_TOOLS_URL: https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2404-x86_64-100.20.1.tgz
+      MONGODB_TOOLS_SHA256: 20f43dcaa37f5a4841ac5a91da685a488a5ebbd81113c018e25a6b544cc350ea
+      MYSQL_IMAGE: mysql:8.0-debian@sha256:9382e4f6f7f013231049ab854de9d0810594d028f4237b67102acc7ade8e3a99
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: apps/api/go.sum
       - name: Install database client tools
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client-16 mariadb-client
-          container=$(docker create mysql:8.0-debian)
+          container=$(docker create "$MYSQL_IMAGE")
           docker cp "$container:/usr/bin/mysqlbinlog" "$RUNNER_TEMP/mysqlbinlog"
           docker rm "$container"
-          curl -fsSL https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2404-x86_64-100.14.0.tgz |
-            tar -xz -C "$RUNNER_TEMP" --strip-components=2 --wildcards '*/bin/mongodump' '*/bin/mongorestore'
+          archive="$RUNNER_TEMP/mongodb-database-tools.tgz"
+          curl -fsSL -o "$archive" "$MONGODB_TOOLS_URL"
+          echo "$MONGODB_TOOLS_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" --strip-components=2 --wildcards '*/bin/mongodump' '*/bin/mongorestore'
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Run database integration tests
         run: go test -v -count=1 -tags integration -run '^TestDocker' ./internal/backup
