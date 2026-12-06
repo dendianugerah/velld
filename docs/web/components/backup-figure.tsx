@@ -46,9 +46,11 @@ function Cylinder({ x, y, z, r, h, bands = 0 }: { x: number; y: number; z: numbe
 function Tag({ at, text, tone }: { at: V; text: string; tone?: "ok" | "warn" }) {
   const width = text.length * 6.6 + 18;
   return (
-    <g className={styles.tag} data-tone={tone} transform={"translate(" + at[0] + " " + at[1] + ")"}>
-      <rect x={-width / 2} y={-11} width={width} height={22} rx={4} />
-      <text x={0} y={3.8} textAnchor="middle">{text}</text>
+    <g transform={"translate(" + at[0] + " " + at[1] + ")"}>
+      <g className={styles.tag} data-tone={tone}>
+        <rect x={-width / 2} y={-11} width={width} height={22} rx={4} />
+        <text x={0} y={3.8} textAnchor="middle">{text}</text>
+      </g>
     </g>
   );
 }
@@ -66,6 +68,9 @@ const packets: Record<number, string[]> = {
   2: [routes.upload],
   3: [routes.verify],
 };
+
+// The part each step is about; on small screens only its label is shown.
+const focus = ["database", "folder", "bucket", "container"];
 
 const usage: Record<string, number[]> = {
   database: [0, 1],
@@ -101,9 +106,9 @@ export function BackupFigure({ active }: { active: number }) {
 
   return (
     <svg className={styles.svg} viewBox="-345 -185 675 495" data-stage={active} aria-hidden="true">
-      <g className={styles.part} data-state={state("bucket")}>
+      <g className={styles.part} data-state={state("bucket")} data-focus={focus[active] === "bucket" || undefined}>
         <Cylinder x={192} y={-80} z={150} r={34} h={46} bands={1} />
-        <text className={styles.label} x={P(192, -80, 150)[0]} y={P(192, -80, 150)[1] + 40} textAnchor="middle">s3://bucket</text>
+        <text className={styles.label} data-label="bucket" x={P(192, -80, 150)[0]} y={P(192, -80, 150)[1] + 40} textAnchor="middle">s3://bucket</text>
       </g>
 
       <g className={styles.base}>
@@ -115,7 +120,7 @@ export function BackupFigure({ active }: { active: number }) {
       <path className={styles.flow} data-state={flow(1)} d={routes.write} />
       <path className={styles.flow} data-state={flow(3)} d={routes.verify} />
 
-      <g className={styles.part} data-state={state("folder")}>
+      <g className={styles.part} data-state={state("folder")} data-focus={focus[active] === "folder" || undefined}>
         <Box x={160} y={25} z={12} w={66} d={60} h={8} />
         <Box x={170} y={35} z={20} w={46} d={40} h={4} />
         <Box x={170} y={35} z={26} w={46} d={40} h={4} />
@@ -124,30 +129,30 @@ export function BackupFigure({ active }: { active: number }) {
         </g>
       </g>
 
-      <g className={styles.part} data-state={state("gzip")}>
+      <g className={styles.part} data-state={state("gzip")} data-focus={focus[active] === "gzip" || undefined}>
         <Box x={110} y={90} z={12} w={40} d={40} h={26} />
-          <text className={styles.face} x={P(130, 130, 22)[0]} y={P(130, 130, 22)[1] + 4} textAnchor="middle">gzip</text>
+        <text className={styles.face} x={P(130, 130, 22)[0]} y={P(130, 130, 22)[1] + 4} textAnchor="middle">gzip</text>
       </g>
 
-      <g className={styles.part} data-state={state("tool")}>
+      <g className={styles.part} data-state={state("tool")} data-focus={focus[active] === "tool" || undefined}>
         <Box x={30} y={140} z={12} w={60} d={60} h={40} />
         <path className={styles.detail} d={line(P(40, 200, 40), P(80, 200, 40))} />
         <path className={styles.detail} d={line(P(40, 200, 32), P(66, 200, 32))} />
         <text className={styles.face} x={P(60, 200, 24)[0]} y={P(60, 200, 24)[1] + 4} textAnchor="middle">dump</text>
       </g>
 
-      <g className={styles.part} data-state={state("tunnel")}>
+      <g className={styles.part} data-state={state("tunnel")} data-focus={focus[active] === "tunnel" || undefined}>
         <Box x={68} y={200} z={27} w={14} d={135} h={14} />
       </g>
       <path className={styles.flow} data-state={flow(0) === "on" || active === 1 ? "on" : flow(0)} d={routes.connect} />
 
-      <g className={styles.part} data-state={state("database")}>
+      <g className={styles.part} data-state={state("database")} data-focus={focus[active] === "database" || undefined}>
         <Box x={30} y={320} w={90} d={90} h={10} />
         <Cylinder x={75} y={365} z={10} r={30} h={56} bands={2} />
-        <text className={styles.label} x={P(30, 410, 0)[0] + 10} y={P(30, 410, 0)[1] + 26}>database host</text>
+        <text className={styles.label} data-label="database" x={P(30, 410, 0)[0] + 10} y={P(30, 410, 0)[1] + 26}>database host</text>
       </g>
 
-      <g className={styles.part} data-state={state("container")}>
+      <g className={styles.part} data-state={state("container")} data-focus={focus[active] === "container" || undefined}>
         <Box x={320} y={60} w={100} d={100} h={8} />
         <g className={styles.ephemeral}>
           <Box x={335} y={75} z={8} w={70} d={70} h={50} />
@@ -161,10 +166,10 @@ export function BackupFigure({ active }: { active: number }) {
 
       <path className={styles.flow} data-state={flow(2)} d={routes.upload} />
 
-      <g className={styles.overlay} data-state={at(1)}>
+      <g className={styles.overlay} data-state={at(1)} data-tag="file">
         <Tag at={[P(226, 85, 0)[0] + 40, P(226, 85, 0)[1] + 34]} text="backup file" />
       </g>
-      <g className={styles.overlay} data-state={at(3)}>
+      <g className={styles.overlay} data-state={at(3)} data-tag="check">
         <Tag at={[P(370, 110, 78)[0] - 10, P(370, 110, 78)[1] - 40]} text="tables ✓  rows ✓" tone="ok" />
       </g>
 

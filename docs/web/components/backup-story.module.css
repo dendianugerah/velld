@@ -150,7 +150,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .top, .side, .detail, .flow, .label, .face, .progressLine {
-    transition: stroke 250ms ease-out, fill 250ms ease-out, background-color 250ms ease-out;
+    transition: stroke 250ms ease-out, fill 250ms ease-out, opacity 250ms ease-out;
   }
   .overlay { transition: opacity 200ms ease-out; }
   .flow[data-state="on"] { animation: flow 900ms linear infinite; }
@@ -164,7 +164,15 @@
   .intro h2 { font-size: 28px; }
   .sequence { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 32px; }
   .drawing { padding: 12px; border-radius: 14px; }
-  .label, .face, .tag { display: none; }
+  .label { font-size: 22px; opacity: 0; }
+  .face { display: none; }
+  .base .label, .part[data-focus] .label { opacity: 1; }
+  .tag { transform: scale(1.6); transform-box: fill-box; transform-origin: center; }
+  .overlay[data-tag="file"] .tag { translate: -96px -4px; }
+  .overlay[data-tag="check"] .tag { translate: 14px -18px; }
+  .base .label { translate: 0 30px; }
+  .label[data-label="database"] { translate: 0 40px; }
+  .label[data-label="bucket"] { translate: 0 -116px; }
   .step { grid-template-columns: 28px minmax(0, 1fr) 20px; gap: 10px; padding: 17px 4px; }
   .stepName { font-size: 16px; }
   .stepDescription { font-size: 13px; }

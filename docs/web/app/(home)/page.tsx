@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ChevronDown,
   Code2,
   Database,
   PenTool,
@@ -84,6 +85,7 @@ export default function HomePage() {
                     </span>
                   ))}
                 </span>
+                <ChevronDown className={styles.chipHint} aria-hidden="true" />
               </button>
             </span>
             <span className="mt-2 block">
@@ -108,6 +110,7 @@ export default function HomePage() {
                     </span>
                   ))}
                 </span>
+                <ChevronDown className={styles.chipHint} aria-hidden="true" />
               </button>
             </span>
           </h1>
