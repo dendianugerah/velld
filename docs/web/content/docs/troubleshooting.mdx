@@ -33,7 +33,7 @@ Sign in with the admin account. Start your container runtime (such as Docker Des
 
 - **PostgreSQL `role "…" does not exist`:** A dump may reference roles that are not defined on the target. Verify the intended owners and grants and provision the required roles before retrying a manual restore. Database dumps aren't a backup of cluster-wide roles.
 - **Target database must be empty:** Use a newly created database. If a previous attempt left objects behind, don't retry over them or delete objects from a production database.
-- **Extension does not exist:** Install the required extension on a suitable target server and retry against a fresh target. Check the **Test on PG 18** report before an upgrade.
+- **Extension does not exist:** Install the required extension on a suitable target server and retry against a fresh target. Use **Advanced → Check an upgrade** to check compatibility with the latest PostgreSQL release.
 
 ## Backup finished but there's no object in the bucket
 

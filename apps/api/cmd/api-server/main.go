@@ -10,6 +10,7 @@ import (
 	"github.com/dendianugerah/velld/internal/auth"
 	"github.com/dendianugerah/velld/internal/backup"
 	"github.com/dendianugerah/velld/internal/common"
+	"github.com/dendianugerah/velld/internal/common/response"
 	"github.com/dendianugerah/velld/internal/connection"
 	"github.com/dendianugerah/velld/internal/database"
 	"github.com/dendianugerah/velld/internal/middleware"
@@ -91,7 +92,7 @@ func main() {
 		cryptoService,
 	)
 	if err := backupService.InitializePG18Rehearsals(); err != nil {
-		log.Fatalf("Failed to initialize PG 18 rehearsals: %v", err)
+		log.Fatalf("Failed to initialize upgrade checks: %v", err)
 	}
 	go backupService.ResumeRestoreChecks()
 	go backupService.CleanExpiredBackupBranches()
@@ -146,7 +147,7 @@ func main() {
 	protected.HandleFunc("/settings/storage/test", settingsHandler.TestStorage).Methods("POST", "OPTIONS")
 
 	log.Println("Server starting on :8080")
-	if err := http.ListenAndServe(":8080", r); err != nil {
+	if err := http.ListenAndServe(":8080", response.LogRequests(r)); err != nil {
 		log.Fatal(err)
 	}
 }

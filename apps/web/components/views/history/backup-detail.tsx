@@ -77,7 +77,7 @@ export function BackupDetail({id}: {id: string}) {
         {canRestore && <KumoButton variant="primary" aria-expanded={view === "restore"} aria-controls="restore-backup" onClick={() => changeView("restore")}>Restore</KumoButton>}
         <KumoButton variant="secondary" disabled={isDownloading} onClick={() => downloadBackupFile(backup)}><Download aria-hidden="true" className="h-4 w-4" />{isDownloading ? "Downloading…" : "Download"}</KumoButton>
         {more.length > 0 && <DropdownMenu>
-          <DropdownMenu.Trigger render={<KumoButton variant="secondary">More<ChevronDown aria-hidden="true" className="size-4" /></KumoButton>} />
+          <DropdownMenu.Trigger render={<KumoButton variant="secondary">Advanced<ChevronDown aria-hidden="true" className="size-4" /></KumoButton>} />
           <DropdownMenu.Content align="end">
             {more.map(action => <DropdownMenu.Item key={action.id} onClick={() => changeView(action.id)}>{action.label}</DropdownMenu.Item>)}
           </DropdownMenu.Content>
@@ -101,8 +101,8 @@ export function BackupDetail({id}: {id: string}) {
       </LayerCard>
     </section>
     {canRestore && <section id="restore-backup" hidden={view !== "restore"} aria-label="Restore backup" className="mt-6 rounded-lg border p-4"><RestorePanel backup={backup} /></section>}
-    {canUse("branch") && <section hidden={view !== "branch"} aria-label="Make a test copy" className="mt-6 rounded-lg border p-4"><BranchPanel backup={backup} /></section>}
-    {canUse("compare") && <section hidden={view !== "compare"} aria-label="Compare schema" className="mt-6 rounded-lg border p-4"><SchemaDiffPanel backup={backup} /></section>}
+    {canUse("branch") && <section hidden={view !== "branch"} aria-label="Open a test database" className="mt-6 rounded-lg border p-4"><BranchPanel backup={backup} /></section>}
+    {canUse("compare") && <section hidden={view !== "compare"} aria-label="Compare with another backup" className="mt-6 rounded-lg border p-4"><SchemaDiffPanel backup={backup} /></section>}
     {canUse("pg18") && view === "pg18" && <div className="mt-6 rounded-lg border p-4"><PG18Rehearsal backupId={id} /></div>}
     <div className="mt-5 flex justify-end"><Button ref={deleteTrigger} variant="ghost" size="sm" className="text-destructive" onClick={() => {setDeleteError(""); setDeleting(true);}}>Delete backup</Button></div>
     <Dialog open={deleting} onOpenChange={open => {if (!isDeleting) setDeleting(open);}}><DialogContent onCloseAutoFocus={event => {event.preventDefault(); deleteTrigger.current?.focus();}}><DialogHeader><DialogTitle>Delete this backup?</DialogTitle><DialogDescription>{objectKey ? "This also deletes the object storage copy." : "This can’t be undone."}</DialogDescription></DialogHeader>{deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}<DialogFooter><Button variant="outline" disabled={isDeleting} onClick={() => setDeleting(false)}>Cancel</Button><Button variant="destructive" disabled={isDeleting} onClick={() => deleteBackupById(id, {onSuccess: () => router.push(back), onError: error => setDeleteError(recoveryError(error, "Couldn’t delete this backup. Try again."))})}>{isDeleting ? "Deleting…" : "Delete backup"}</Button></DialogFooter></DialogContent></Dialog>

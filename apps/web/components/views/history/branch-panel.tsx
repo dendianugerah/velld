@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createBackupBranch, type BackupBranch } from "@/lib/api/backups";
 import type { BackupList } from "@/types/backup";
+import { recoveryError } from "./recovery-error";
 
 export function BranchPanel({ backup }: { backup: BackupList }) {
   const [branch, setBranch] = useState<BackupBranch | null>(null);
@@ -25,13 +26,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
       setBranch(await createBackupBranch(backup.id, controller.signal));
     } catch (err) {
       if (controller.signal.aborted) return;
-      let message = "Couldn’t make a test copy. Try again.";
-      if (err instanceof Error) {
-        try {
-          message = (JSON.parse(err.message) as { message?: string }).message || message;
-        } catch {}
-      }
-      setError(message);
+      setError(recoveryError(err, "Couldn’t open a test database."));
     } finally {
       if (!controller.signal.aborted) setPending(false);
     }
@@ -49,8 +44,8 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
   }
 
   return <div className="space-y-5">
-      <h2 className="text-lg font-semibold tracking-tight">Make a test copy</h2>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <h2 className="text-lg font-semibold tracking-tight">Open a test database</h2>
+      {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {branch && <div className="min-w-0 space-y-2">
         <label htmlFor="branch-connection" className="text-sm font-medium">Connection string</label>
         <Input id="branch-connection" ref={connection} className="font-mono text-xs" readOnly value={branch.connection_string} />
@@ -58,7 +53,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
         <p role="status" className="text-sm text-muted-foreground">{copyStatus}</p>
       </div>}
       <div className="flex flex-wrap gap-2">
-        {branch ? <Button onClick={copy}>Copy connection string</Button> : <Button onClick={create} disabled={pending}>{pending ? "Making a test copy…" : "Make a test copy"}</Button>}
+        {branch ? <Button onClick={copy}>Copy connection string</Button> : <Button onClick={create} disabled={pending}>{pending ? "Opening…" : "Open database"}</Button>}
       </div>
     </div>;
 }

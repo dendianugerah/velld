@@ -119,6 +119,7 @@ func (s *BackupService) VerifyBackup(backupID string) (*BackupVerification, erro
 		return nil, fmt.Errorf("failed to record restore check: %v", err)
 	}
 	if status == VerificationFailed {
+		log.Printf("Restore check failed for backup %s: %q", backupID, message)
 		dbName := backupDatabaseName(backup, conn)
 		if err := s.createRestoreCheckFailureNotification(conn.ID, dbName, errors.New(message)); err != nil {
 			fmt.Printf("Error creating restore check failure notification: %v\n", err)
@@ -230,7 +231,9 @@ var (
 	pgDumpServerVersion = regexp.MustCompile(`^-- Dumped from database version (\S+)`)
 	mysqlDumpVersion    = regexp.MustCompile(`^-- Server version\s+(\S+)`)
 	createTableLine     = regexp.MustCompile("^CREATE (UNLOGGED )?TABLE ")
-	pgRoleReference     = regexp.MustCompile(`^(?:ALTER .* OWNER TO|GRANT .* TO) (.+);$`)
+	pgRoleReference     = regexp.MustCompile(`^(?:ALTER .* OWNER TO|(?:ALTER DEFAULT PRIVILEGES .* )?(?:GRANT .* TO|REVOKE .* FROM)) (.+);$`)
+	pgDefaultRole       = regexp.MustCompile(`^ALTER DEFAULT PRIVILEGES FOR ROLE ("(?:[^"]|"")*"|[^ ]+)`)
+	pgRoleList          = regexp.MustCompile(`^("(?:[^"]|"")*"|[^ ,]+)(?:, | WITH GRANT OPTION$| CASCADE$| RESTRICT$|$)`)
 )
 
 func inspectDump(dbType, filePath string) (dumpSummary, error) {
@@ -260,6 +263,16 @@ func inspectDump(dbType, filePath string) (dumpSummary, error) {
 	}
 
 	reader := bufio.NewReaderSize(input, 1<<20)
+	addRole := func(role string) {
+		if strings.HasPrefix(role, `"`) {
+			role = strings.ReplaceAll(role[1:len(role)-1], `""`, `"`)
+		} else if role == "PUBLIC" {
+			return
+		}
+		if !slices.Contains(summary.roles, role) {
+			summary.roles = append(summary.roles, role)
+		}
+	}
 	inCopy := false
 	for {
 		line, err := reader.ReadString('\n')
@@ -276,20 +289,25 @@ func inspectDump(dbType, filePath string) (dumpSummary, error) {
 				inCopy = true
 			case createTableLine.MatchString(line):
 				summary.tables++
-			case dbType == "postgresql" && pgRoleReference.MatchString(line):
-				for _, role := range strings.Split(pgRoleReference.FindStringSubmatch(line)[1], ", ") {
-					if strings.HasPrefix(role, `"`) {
-						role = strings.ReplaceAll(strings.Trim(role, `"`), `""`, `"`)
-					}
-					if role != "PUBLIC" && !slices.Contains(summary.roles, role) {
-						summary.roles = append(summary.roles, role)
-					}
-				}
 			case summary.serverVersion == "" && strings.HasPrefix(line, "--"):
 				if m := pgDumpServerVersion.FindStringSubmatch(line); m != nil {
 					summary.serverVersion = m[1]
 				} else if m := mysqlDumpVersion.FindStringSubmatch(line); m != nil {
 					summary.serverVersion = m[1]
+				}
+			case dbType == "postgresql":
+				if m := pgDefaultRole.FindStringSubmatch(line); m != nil {
+					addRole(m[1])
+				}
+				if m := pgRoleReference.FindStringSubmatch(line); m != nil {
+					for list := m[1]; list != ""; {
+						role := pgRoleList.FindStringSubmatch(list)
+						if role == nil {
+							break
+						}
+						addRole(role[1])
+						list = list[len(role[0]):]
+					}
 				}
 			}
 		}

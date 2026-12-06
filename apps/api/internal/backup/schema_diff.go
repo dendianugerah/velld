@@ -28,23 +28,26 @@ func (h *BackupHandler) SchemaDiff(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	userID, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
-		response.SendError(w, http.StatusUnauthorized, "Authentication required")
+		response.SendLoggedError(w, r, http.StatusUnauthorized, "Authentication required")
 		return
 	}
 	var req schemaDiffRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil ||
-		(req.TargetBackupID != "") == req.TargetLive {
-		response.SendError(w, http.StatusBadRequest, "Choose either a target backup or the live database")
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		response.SendLoggedError(w, r, http.StatusBadRequest, "Invalid comparison request: "+err.Error())
+		return
+	}
+	if (req.TargetBackupID != "") == req.TargetLive {
+		response.SendLoggedError(w, r, http.StatusBadRequest, "Choose either a target backup or the live database")
 		return
 	}
 	migration, err := h.backupService.compareSchemas(r.Context(), userID, mux.Vars(r)["id"], req)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		response.SendError(w, http.StatusNotFound, "Backup not found")
+		response.SendLoggedError(w, r, http.StatusNotFound, "Backup not found")
 	case errors.Is(err, errSchemaDiffInput):
-		response.SendError(w, http.StatusBadRequest, err.Error())
+		response.SendLoggedError(w, r, http.StatusBadRequest, err.Error())
 	case err != nil:
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+		response.SendLoggedError(w, r, http.StatusInternalServerError, err.Error())
 	default:
 		response.SendSuccess(w, "Schema compared", map[string]string{"migration_sql": migration})
 	}
@@ -56,14 +59,14 @@ func (s *BackupService) schemaDiffBackup(id string, userID uuid.UUID) (*Backup, 
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, sql.ErrNoRows
 		}
-		return nil, nil, errors.New("Could not look up the backup")
+		return nil, nil, fmt.Errorf("Could not look up the backup: %w", err)
 	}
 	conn, err := s.connStorage.GetConnection(b.ConnectionID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && conn.UserID != userID) {
 		return nil, nil, sql.ErrNoRows
 	}
 	if err != nil {
-		return nil, nil, errors.New("Could not look up the backup connection")
+		return nil, nil, fmt.Errorf("Could not look up the backup connection: %w", err)
 	}
 	if b.Status != "completed" {
 		return nil, nil, fmt.Errorf("only completed backups can be compared: %w", errSchemaDiffInput)
@@ -100,13 +103,13 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 	case s.restoreChecks.slot <- struct{}{}:
 		defer func() { <-s.restoreChecks.slot }()
 	case <-ctx.Done():
-		return "", errors.New("Timed out waiting to start the schema comparison")
+		return "", fmt.Errorf("Could not start the comparison: %w while waiting for a restore slot", ctx.Err())
 	}
 	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
 	err = s.restoreChecks.docker.ping(pingCtx)
 	pingCancel()
 	if err != nil {
-		return "", errors.New("Docker is not reachable from the API; mount /var/run/docker.sock to compare schemas")
+		return "", fmt.Errorf("Docker is not reachable from the API; check the Docker socket mount: %w", err)
 	}
 
 	before, err := s.readBackupSchema(ctx, source, conn)
@@ -119,7 +122,7 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 		live.DatabaseName = backupDatabaseName(source, conn)
 		tunnel, host, port, err := s.setupSSHTunnelIfNeeded(&live)
 		if err != nil {
-			return "", errors.New("Could not open the live database SSH tunnel")
+			return "", fmt.Errorf("Could not open the live database SSH tunnel: %w", err)
 		}
 		if tunnel != nil {
 			defer tunnel.Stop()
@@ -127,7 +130,7 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 		live.Host, live.Port = host, port
 		after, err = readDatabaseSchema(ctx, &live)
 		if err != nil {
-			return "", fmt.Errorf("Could not inspect the live database schema: %w", schemaDiffInspectionError(err))
+			return "", fmt.Errorf("Could not inspect the live database schema: %w", err)
 		}
 	} else {
 		after, err = s.readBackupSchema(ctx, target, targetConn)
@@ -141,36 +144,29 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 func (s *BackupService) readBackupSchema(ctx context.Context, b *Backup, conn *connection.StoredConnection) (databaseSchema, error) {
 	file, temporary, err := s.ensureBackupFileAvailable(b, conn.UserID)
 	if err != nil {
-		return databaseSchema{}, errors.New("The backup file is unavailable")
+		return databaseSchema{}, fmt.Errorf("The backup file is unavailable: %w", err)
 	}
 	if temporary {
 		defer os.Remove(file)
 	}
 	dump, err := inspectDump(conn.Type, file)
 	if err != nil {
-		return databaseSchema{}, errors.New("The backup file is unreadable")
+		return databaseSchema{}, fmt.Errorf("The backup file is unreadable: %w", err)
 	}
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(b, conn))
 	docker := s.restoreChecks.docker
 	container, err := docker.start(ctx, target.image, target.port, target.env, false)
 	if err != nil {
-		return databaseSchema{}, errors.New("Could not start the schema comparison container")
+		return databaseSchema{}, fmt.Errorf("Could not start the schema comparison container: %w", err)
 	}
 	defer docker.remove(container.id)
 	target.conn.Host, target.conn.Port = container.host, container.port
 	if _, err := s.restoreIntoTarget(ctx, &target, file, dump); err != nil {
-		return databaseSchema{}, errors.New("Could not restore the backup for schema comparison")
+		return databaseSchema{}, err
 	}
 	schema, err := readDatabaseSchema(ctx, &target.conn)
 	if err != nil {
-		return databaseSchema{}, fmt.Errorf("Could not inspect the restored schema: %w", schemaDiffInspectionError(err))
+		return databaseSchema{}, fmt.Errorf("Could not inspect the restored schema: %w", err)
 	}
 	return schema, nil
-}
-
-func schemaDiffInspectionError(err error) error {
-	if errors.Is(err, errSchemaDiffInput) {
-		return err
-	}
-	return errors.New("verify database availability and metadata access")
 }

@@ -80,6 +80,10 @@ func (d *dockerEngine) ensureImage(ctx context.Context, image string) error {
 	if err != nil || status != http.StatusNotFound {
 		return err
 	}
+	return d.pullImage(ctx, image)
+}
+
+func (d *dockerEngine) pullImage(ctx context.Context, image string) error {
 	name, tag, _ := strings.Cut(image, ":")
 	if tag == "" {
 		tag = "latest"
@@ -95,7 +99,9 @@ func (d *dockerEngine) ensureImage(ctx context.Context, image string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("pull %s: Docker API returned %d", image, resp.StatusCode)
+		var failure struct{ Message string }
+		_ = json.NewDecoder(resp.Body).Decode(&failure)
+		return fmt.Errorf("pull %s: Docker API returned %d: %s", image, resp.StatusCode, failure.Message)
 	}
 	decoder := json.NewDecoder(resp.Body)
 	for {

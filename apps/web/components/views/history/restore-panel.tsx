@@ -37,7 +37,7 @@ export function RestorePanel({ backup }: { backup: Backup }) {
       </h2>
       {error ? (
         <div role="alert" className="space-y-2 text-sm">
-          <p>Couldn’t load target connections.</p>
+          <p>{recoveryError(error, "Couldn’t load target connections.")}</p>
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             Try again
           </Button>
@@ -94,7 +94,7 @@ export function RestorePanel({ backup }: { backup: Backup }) {
         </label>
       )}
       {restore.isError && (
-        <p role="alert" className="break-words text-sm text-destructive">
+        <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">
           {recoveryError(
             restore.error,
             "Couldn’t restore this backup. Try again.",

@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	pg18Version = "18"
-	pg18Label   = "velld.pg18-rehearsal"
+	upgradeCheckImage = "postgres:latest"
+	pg18Label         = "velld.pg18-rehearsal"
 )
 
 type pg18Issue struct {
@@ -41,7 +41,7 @@ type pg18Report struct {
 }
 
 func newPG18Report(status string) pg18Report {
-	return pg18Report{TargetVersion: pg18Version, Status: status, Issues: []pg18Issue{}}
+	return pg18Report{TargetVersion: "latest", Status: status, Issues: []pg18Issue{}}
 }
 
 func (r *BackupRepository) queuePG18Report(id string, report pg18Report) (bool, error) {
@@ -74,7 +74,7 @@ func (r *BackupRepository) pg18Report(id string) (pg18Report, error) {
 
 func (s *BackupService) InitializePG18Rehearsals() error {
 	report := newPG18Report(VerificationFailed)
-	report.Message = "The API restarted before the rehearsal finished. Run it again to get a report."
+	report.Message = "The API restarted before the upgrade check finished. Run it again to get a report."
 	encoded, err := json.Marshal(report)
 	if err != nil {
 		return err
@@ -93,7 +93,7 @@ func (h *BackupHandler) PG18Rehearsal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	userID, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
-		response.SendError(w, http.StatusUnauthorized, "Authentication required")
+		response.SendLoggedError(w, r, http.StatusUnauthorized, "Authentication required")
 		return
 	}
 	s := h.backupService
@@ -102,30 +102,30 @@ func (h *BackupHandler) PG18Rehearsal(w http.ResponseWriter, r *http.Request) {
 	err = s.backupRepo.db.QueryRow(`SELECT c.type, b.status FROM backups b
 		JOIN connections c ON c.id = b.connection_id WHERE b.id = ? AND c.user_id = ?`, id, userID).Scan(&engine, &status)
 	if errors.Is(err, sql.ErrNoRows) {
-		response.SendError(w, http.StatusNotFound, "Backup not found")
+		response.SendLoggedError(w, r, http.StatusNotFound, "Backup not found")
 		return
 	}
 	if err != nil {
-		response.SendError(w, http.StatusInternalServerError, "Could not look up the backup")
+		response.SendLoggedError(w, r, http.StatusInternalServerError, fmt.Sprintf("Could not look up the backup: %v", err))
 		return
 	}
 	if engine != "postgresql" || status != "completed" {
-		response.SendError(w, http.StatusBadRequest, "Only completed PostgreSQL backups can be tested on PG 18")
+		response.SendLoggedError(w, r, http.StatusBadRequest, "Only completed PostgreSQL backups can be checked for an upgrade")
 		return
 	}
 
 	if r.Method == http.MethodPost {
 		if err := s.startPG18Rehearsal(id, userID); err != nil {
-			response.SendError(w, http.StatusInternalServerError, "Could not start the PG 18 rehearsal")
+			response.SendLoggedError(w, r, http.StatusInternalServerError, fmt.Sprintf("Could not start the upgrade check: %v", err))
 			return
 		}
 	}
 	report, err := s.backupRepo.pg18Report(id)
 	if err != nil {
-		response.SendError(w, http.StatusInternalServerError, "Could not read the PG 18 rehearsal report")
+		response.SendLoggedError(w, r, http.StatusInternalServerError, fmt.Sprintf("Could not read the upgrade check report: %v", err))
 		return
 	}
-	response.SendSuccess(w, "PG 18 rehearsal report", report)
+	response.SendSuccess(w, "Upgrade check report", report)
 }
 
 func (s *BackupService) startPG18Rehearsal(id string, userID uuid.UUID) error {
@@ -141,7 +141,10 @@ func (s *BackupService) startPG18Rehearsal(id string, userID uuid.UUID) error {
 			s.runPG18Rehearsal(backup, userID, &report)
 		} else {
 			report.Status = VerificationFailed
-			report.Message = "The backup is no longer available."
+			report.Message = fmt.Sprintf("Could not load the backup: %v", err)
+		}
+		if report.Status == VerificationFailed {
+			log.Printf("Upgrade check failed for backup %s: %q", id, report.Message)
 		}
 		report.DurationMS = time.Since(start).Milliseconds()
 		encoded, err := json.Marshal(report)
@@ -150,7 +153,7 @@ func (s *BackupService) startPG18Rehearsal(id string, userID uuid.UUID) error {
 				report.Status, string(encoded), id)
 		}
 		if err != nil {
-			log.Printf("Could not save PG 18 rehearsal report for backup %s: %v", id, err)
+			log.Printf("Could not save upgrade check report for backup %s: %v", id, err)
 		}
 	}()
 	return nil
@@ -173,7 +176,7 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 	err := docker.ping(pingCtx)
 	pingCancel()
 	if err != nil {
-		report.Message = "Docker is not reachable from the API; mount /var/run/docker.sock to run the rehearsal."
+		report.Message = fmt.Sprintf("Docker is not reachable from the API; check the Docker socket mount: %v", err)
 		return
 	}
 	file, temporary, err := s.ensureBackupFileAvailable(backup, userID)
@@ -194,7 +197,12 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		report.Message = "The PostgreSQL dump is missing its source version header."
 		return
 	}
-	target := restoreCheckTargetFor("postgresql", pg18Version, "velld_rehearsal")
+	target := restoreCheckTargetFor("postgresql", "", "velld_rehearsal")
+	target.image = upgradeCheckImage
+	if err := docker.pullImage(ctx, target.image); err != nil {
+		report.Message = err.Error()
+		return
+	}
 	container, err := docker.startConfigured(ctx, target.image, target.port, target.env, false,
 		map[string]any{"Labels": map[string]string{pg18Label: "true"}})
 	if err != nil {
@@ -210,15 +218,24 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		}
 		return
 	}
+	db, err := openSQLTarget(&target.conn)
+	if err == nil {
+		err = db.QueryRowContext(ctx, "SHOW server_version").Scan(&report.TargetVersion)
+		db.Close()
+	}
+	if err != nil {
+		report.Message = fmt.Sprintf("Could not read the target PostgreSQL version: %v", err)
+		return
+	}
+	report.TargetVersion, _, _ = strings.Cut(report.TargetVersion, " ")
 
 	output, err := s.executeRestore(ctx, &target.conn, file, true)
 	failed := report.addPostgresDiagnostics(string(output))
-	if err != nil {
-		report.Message = fmt.Sprintf("Restore could not finish: %v", err)
+	if failed {
 		return
 	}
-	if failed {
-		report.Message = "PostgreSQL reported errors while restoring this backup."
+	if err != nil {
+		report.Message = fmt.Sprintf("Restore could not finish: %v", err)
 		return
 	}
 	summary, err := confirmRestoredData(ctx, &target.conn, dump, output)
@@ -249,6 +266,13 @@ func (r *pg18Report) addPostgresDiagnostics(output string) bool {
 		case "WARNING":
 			severity = "warning"
 		case "ERROR", "FATAL", "PANIC":
+			if !failed {
+				reportMessage := match[2]
+				if len(reportMessage) > 1000 {
+					reportMessage = reportMessage[:1000] + "…"
+				}
+				r.Message = "PostgreSQL restore failed: " + reportMessage
+			}
 			failed = true
 		default:
 			continue

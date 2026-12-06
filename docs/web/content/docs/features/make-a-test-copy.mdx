@@ -1,10 +1,10 @@
 ---
-title: Make a test copy
+title: Open a test database
 description: Try changes on a temporary database without touching the original.
 ---
 
 **Supported engines:** PostgreSQL, MySQL, MariaDB, and MongoDB. Requires [Docker access](/docs/installation#enable-docker-features).
 
-Open a completed backup and select **More → Make a test copy**. Create the copy and use its connection string from the Docker host. To connect from another machine, use a tunnel to that host.
+Open a completed backup and select **Advanced → Open a test database → Open database**. Use the connection string from the Docker host. To connect from another machine, use a tunnel to that host.
 
 The copy expires after 24 hours. Velld masks values it recognizes, but some sensitive data may remain. Review the copy before sharing it.

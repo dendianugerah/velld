@@ -64,6 +64,8 @@ func testSQLBackupBranch(t *testing.T, dbType, image, port string) {
 	}
 	if dbType == "postgresql" {
 		statements = append(statements, "CREATE ROLE original_reader", "GRANT SELECT ON contacts TO original_reader")
+		statements = append(statements, "CREATE ROLE default_owner", "GRANT SELECT ON contacts TO default_owner WITH GRANT OPTION",
+			"ALTER DEFAULT PRIVILEGES FOR ROLE default_owner GRANT SELECT ON TABLES TO original_reader")
 	}
 	for _, stmt := range statements {
 		if _, err := source.ExecContext(t.Context(), stmt); err != nil {

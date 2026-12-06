@@ -1,6 +1,11 @@
 export function recoveryError(error: unknown, fallback: string) {
   if (error instanceof Error) {
-    try { return (JSON.parse(error.message) as {message?: string}).message || fallback; } catch { return fallback; }
+    try {
+      const response = JSON.parse(error.message);
+      return typeof response?.message === "string" && response.message ? response.message : fallback;
+    } catch {
+      return error.message || fallback;
+    }
   }
   return fallback;
 }

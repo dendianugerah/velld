@@ -65,12 +65,14 @@ func TestInspectDump(t *testing.T) {
 	_, _ = writer.Write([]byte("-- Dumped from database version 16.4 (Debian 16.4-1)\n" +
 		"CREATE TABLE public.a (id integer);\nCREATE UNLOGGED TABLE public.b (id integer);\n" +
 		"ALTER TABLE public.a OWNER TO app;\nGRANT SELECT ON TABLE public.a TO \"Read Only\", PUBLIC;\n" +
+		"GRANT SELECT ON TABLE public.a TO \"Reader, Inc.\" WITH GRANT OPTION;\n" +
+		"ALTER DEFAULT PRIVILEGES FOR ROLE \"Schema Owner\" IN SCHEMA public GRANT SELECT ON TABLES TO reporting;\n" +
 		"COPY public.a (id) FROM stdin;\n1\n2\n\\.\nCOPY public.b (id) FROM stdin;\n3\n\\.\n"))
 	_ = writer.Close()
 	_ = file.Close()
 	pg, err := inspectDump("postgresql", pgPath)
 	if err != nil || pg.serverVersion != "16.4" || pg.tables != 2 || pg.rows != 3 ||
-		!slices.Equal(pg.roles, []string{"app", "Read Only"}) {
+		!slices.Equal(pg.roles, []string{"app", "Read Only", "Reader, Inc.", "Schema Owner", "reporting"}) {
 		t.Fatalf("postgres dump summary = %+v, %v", pg, err)
 	}
 

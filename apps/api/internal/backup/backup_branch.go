@@ -25,8 +25,8 @@ const (
 )
 
 var (
-	errBranchUnavailable = errors.New("only completed backups can be branched")
-	errBranchUnsupported = errors.New("branches are supported for PostgreSQL, MySQL, MariaDB, and MongoDB")
+	errBranchUnavailable = errors.New("only completed backups can be opened as test databases")
+	errBranchUnsupported = errors.New("test databases are supported for PostgreSQL, MySQL, MariaDB, and MongoDB")
 )
 
 type backupBranch struct {
@@ -38,19 +38,19 @@ func (h *BackupHandler) CreateBackupBranch(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 	userID, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
-		response.SendError(w, http.StatusUnauthorized, "Authentication required")
+		response.SendLoggedError(w, r, http.StatusUnauthorized, "Authentication required")
 		return
 	}
 	branch, err := h.backupService.createBackupBranch(r.Context(), mux.Vars(r)["id"], userID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		response.SendError(w, http.StatusNotFound, "Backup not found")
+		response.SendLoggedError(w, r, http.StatusNotFound, "Backup not found")
 	case errors.Is(err, errBranchUnavailable), errors.Is(err, errBranchUnsupported):
-		response.SendError(w, http.StatusBadRequest, err.Error())
+		response.SendLoggedError(w, r, http.StatusBadRequest, err.Error())
 	case err != nil:
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+		response.SendLoggedError(w, r, http.StatusInternalServerError, err.Error())
 	default:
-		response.SendSuccess(w, "Backup branch created", branch)
+		response.SendSuccess(w, "Test database opened", branch)
 	}
 }
 
@@ -60,14 +60,14 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 		return nil, err
 	}
 	if err != nil {
-		return nil, errors.New("Could not look up the backup")
+		return nil, fmt.Errorf("Could not look up the backup: %w", err)
 	}
 	conn, err := s.connStorage.GetConnection(backup.ConnectionID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && conn.UserID != userID) {
 		return nil, sql.ErrNoRows
 	}
 	if err != nil {
-		return nil, errors.New("Could not look up the backup connection")
+		return nil, fmt.Errorf("Could not look up the backup connection: %w", err)
 	}
 	if backup.Status != "completed" {
 		return nil, errBranchUnavailable
@@ -82,25 +82,25 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	case s.restoreChecks.slot <- struct{}{}:
 		defer func() { <-s.restoreChecks.slot }()
 	case <-ctx.Done():
-		return nil, errors.New("Timed out waiting to start the backup branch")
+		return nil, fmt.Errorf("Could not start the test database: %w while waiting for a restore slot", ctx.Err())
 	}
 	docker := s.restoreChecks.docker
 	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
 	err = docker.ping(pingCtx)
 	pingCancel()
 	if err != nil {
-		return nil, errors.New("Docker is not reachable from the API; mount /var/run/docker.sock to create backup branches")
+		return nil, fmt.Errorf("Docker is not reachable from the API; check the Docker socket mount: %w", err)
 	}
 	file, temporary, err := s.ensureBackupFileAvailable(backup, userID)
 	if err != nil {
-		return nil, errors.New("The backup file is unavailable")
+		return nil, fmt.Errorf("The backup file is unavailable: %w", err)
 	}
 	if temporary {
 		defer os.Remove(file)
 	}
 	dump, err := inspectDump(conn.Type, file)
 	if err != nil {
-		return nil, errors.New("The backup file is unreadable")
+		return nil, fmt.Errorf("The backup file is unreadable: %w", err)
 	}
 
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(backup, conn))
@@ -111,7 +111,7 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	expires := time.Now().UTC().Truncate(time.Second).Add(backupBranchTTL)
 	container, err := docker.start(ctx, target.image, target.port, target.env, true)
 	if err != nil {
-		return nil, errors.New("Could not start the backup branch container")
+		return nil, fmt.Errorf("Could not start the test database container: %w", err)
 	}
 	ready := false
 	defer func() {
@@ -121,12 +121,12 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	}()
 	target.conn.Host, target.conn.Port = container.host, container.port
 	if _, err := s.restoreIntoTarget(ctx, &target, file, dump); err != nil {
-		return nil, errors.New("Could not restore the backup into the branch")
+		return nil, err
 	}
 
 	user, password := "velld_"+randomPassword()[:16], randomPassword()
 	if err := maskBranch(ctx, &target.conn, user, password); err != nil {
-		return nil, errors.New("Could not safely mask the backup branch; no connection was issued")
+		return nil, fmt.Errorf("Could not safely mask the test database; no connection was issued: %w", err)
 	}
 	ready = true
 	return &backupBranch{ConnectionString: branchConnectionString(&target.conn, container.publishedPort, user, password), ExpiresAt: expires}, nil

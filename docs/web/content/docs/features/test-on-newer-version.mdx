@@ -1,10 +1,10 @@
 ---
-title: Test on a newer version
-description: Check whether a PostgreSQL backup restores on PostgreSQL 18.
+title: Check an upgrade
+description: Check whether a backup restores on the latest PostgreSQL release.
 ---
 
 **Supported engines:** PostgreSQL only. Requires [Docker access](/docs/installation#enable-docker-features).
 
-Open a completed backup and select **More → Test on PG 18 → Run test**. Velld restores the backup into a temporary PostgreSQL 18 container and reports issues such as missing extensions or roles.
+Open a completed backup and select **Advanced → Check an upgrade → Run check**. Velld pulls the latest stable PostgreSQL image, restores the backup in a temporary container, and reports issues such as missing extensions or roles.
 
 The test doesn’t change your database. Fix any blockers, take a fresh backup, and run it again.

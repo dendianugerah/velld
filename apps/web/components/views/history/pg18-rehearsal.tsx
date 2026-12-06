@@ -3,6 +3,7 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPG18Report } from "@/lib/api/backups";
+import { recoveryError } from "./recovery-error";
 
 const issueGroups = [
   ["extension", "Extensions"],
@@ -32,22 +33,23 @@ export function PG18Rehearsal({ backupId }: { backupId: string }) {
   const finished = !running && (report?.status === "passed" || report?.status === "failed");
   return (
     <section aria-labelledby="pg18-heading" className="space-y-4">
-      <h2 id="pg18-heading" className="text-lg font-semibold tracking-tight">PostgreSQL 18 compatibility</h2>
+      <h2 id="pg18-heading" className="text-lg font-semibold tracking-tight">Check an upgrade</h2>
       <Button type="button" variant="primary" onClick={() => start.mutate()} disabled={running || reportQuery.isPending}>
-        {running ? "Testing…" : "Run test"}
+        {running ? "Checking…" : "Run check"}
       </Button>
-      {start.isError && <p role="alert" className="text-xs text-destructive">Couldn’t start the rehearsal. Try again.</p>}
-      {reportQuery.isError && <p role="alert" className="text-xs text-destructive">Couldn’t load the report. <button type="button" className="underline" onClick={() => reportQuery.refetch()}>Retry</button></p>}
+      {start.isError && <p role="alert" className="break-words text-sm text-destructive">{recoveryError(start.error, "Couldn’t start the upgrade check.")}</p>}
+      {reportQuery.isError && <p role="alert" className="break-words text-sm text-destructive">{recoveryError(reportQuery.error, "Couldn’t load the report.")} <button type="button" className="underline" onClick={() => reportQuery.refetch()}>Retry</button></p>}
       {finished && (
           <div role="status" className="space-y-1">
             <p className={report.status === "failed" ? "text-sm font-medium text-destructive" : "text-sm font-medium"}>
-              {report.status === "passed" ? "Restore passed" : "Rehearsal failed"}
+              {report.status === "passed" ? "Restore passed" : "Upgrade check failed"}
               <span className="ms-2 text-xs font-normal text-muted-foreground">
-                {report.source_version ? `PG ${report.source_version} → ` : ""}PG {report.target_version}
+                {report.source_version ? `PostgreSQL ${report.source_version} → ` : ""}
+                {report.target_version === "latest" ? "Latest PostgreSQL" : `PostgreSQL ${report.target_version}`}
                 {report.duration_ms > 0 && ` · ${(report.duration_ms / 1000).toFixed(1)}s`}
               </span>
             </p>
-            {report.status === "failed" && <p className="break-words text-xs text-muted-foreground">{report.message}</p>}
+            {report.status === "failed" && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{report.message}</p>}
           </div>
       )}
       {finished && issueGroups.map(([category, label]) => {

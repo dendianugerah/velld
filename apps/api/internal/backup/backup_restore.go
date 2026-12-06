@@ -84,9 +84,11 @@ func (s *BackupService) executeRestore(ctx context.Context, conn *connection.Sto
 	case "postgresql":
 		cmd = s.createPsqlRestoreCmd(conn)
 		if cmd != nil {
+			cmd.Args = append(cmd.Args, "-v", "VERBOSITY=terse")
+			cmd.Env = append(cmd.Env, "LC_ALL=C")
 			if collectPostgresDiagnostics {
 				cmd.Args = append(cmd.Args, "-q", "-v", "ON_ERROR_STOP=0")
-				cmd.Env = append(cmd.Env, "LC_ALL=C", "PGOPTIONS=-c lc_messages=C")
+				cmd.Env = append(cmd.Env, "PGOPTIONS=-c lc_messages=C")
 			}
 			input, closeInput, err := openPostgresBackup(filePath)
 			if err != nil {
@@ -174,7 +176,13 @@ func (s *BackupService) validatePostgreSQLRestore(output []byte, cmdErr error) e
 	}
 
 	if cmdErr != nil {
-		return fmt.Errorf("restore failed: %s", cmdErr.Error())
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "psql:") || strings.HasPrefix(line, "FATAL:") || strings.HasPrefix(line, "PANIC:") {
+				return fmt.Errorf("restore failed: %s: %w", line, cmdErr)
+			}
+		}
+		return fmt.Errorf("restore failed: %w", cmdErr)
 	}
 
 	return nil

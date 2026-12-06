@@ -18,3 +18,11 @@ test.each([
 test.each(["pending", "running", "failed"])("hides recovery actions for %s backups", status => {
   expect(backupActions("postgresql", status)).toEqual({canRestore: false, more: []});
 });
+
+test("uses plain-language labels for advanced backup actions", () => {
+  expect(backupActions("postgresql", "completed").more.map(action => action.label)).toEqual([
+    "Check an upgrade",
+    "Compare with another backup",
+    "Open a test database",
+  ]);
+});

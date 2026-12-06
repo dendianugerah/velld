@@ -1,8 +1,8 @@
 const restoreEngines = ["postgresql", "mysql", "mariadb", "mongodb", "sqlite"];
 const moreActions = [
-  {id: "pg18", label: "Test on PG 18", engines: ["postgresql"]},
-  {id: "compare", label: "Compare schema", engines: ["postgresql", "mysql"]},
-  {id: "branch", label: "Make a test copy", engines: ["postgresql", "mysql", "mariadb", "mongodb"]},
+  {id: "pg18", label: "Check an upgrade", engines: ["postgresql"]},
+  {id: "compare", label: "Compare with another backup", engines: ["postgresql", "mysql"]},
+  {id: "branch", label: "Open a test database", engines: ["postgresql", "mysql", "mariadb", "mongodb"]},
 ];
 
 export function backupActions(engine: string, status: string) {
