@@ -1,14 +1,17 @@
 package backup
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
-	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
+	"github.com/dendianugerah/velld/internal/sqlite"
+	"github.com/google/uuid"
 )
 
 type RestoreRequest struct {
@@ -25,38 +28,61 @@ var restoreTools = map[string]string{
 
 // RestoreBackup restores a backup to a target database connection
 func (s *BackupService) RestoreBackup(backupID string, connectionID string) error {
-	backup, err := s.backupRepo.GetBackup(backupID)
+	conn, err := s.connStorage.GetConnection(connectionID)
 	if err != nil {
-		return fmt.Errorf("failed to get backup: %v", err)
+		return err
 	}
+	return s.restoreOwnedBackup(context.Background(), backupID, connectionID, conn.UserID)
+}
 
+func (s *BackupService) restoreOwnedBackup(ctx context.Context, backupID, connectionID string, owner uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Hour)
+	defer cancel()
+	backup, err := s.backupRepo.getBackup(backupID, &owner)
+	if err != nil {
+		return err
+	}
+	if err := s.checkConnectionOwner(connectionID, owner); err != nil {
+		return err
+	}
 	conn, err := s.connStorage.GetConnection(connectionID)
 	if err != nil {
 		return fmt.Errorf("failed to get connection: %v", err)
 	}
 
 	// Ensure backup file is available (local or download from S3)
-	filePath, isTemp, err := s.ensureBackupFileAvailable(backup, conn.UserID)
+	filePath, isTemp, err := s.ensureBackupFileAvailable(ctx, backup, owner)
 	if err != nil {
 		return err
 	}
 
 	// Clean up temp file after restore if needed
 	if isTemp {
-		defer func() {
-			if err := os.Remove(filePath); err != nil {
-				fmt.Printf("Warning: Failed to remove temp file %s: %v\n", filePath, err)
-			}
-		}()
+		defer removeTemporaryArtifact(filePath)
 	}
 
-	if err := s.verifyRestoreTools(conn.Type); err != nil {
-		return err
+	_, err = s.restoreFile(ctx, conn, filePath)
+	return err
+}
+
+func (s *BackupService) restoreFile(ctx context.Context, conn *connection.StoredConnection, filePath string) ([]byte, error) {
+	return s.executeRestore(ctx, conn, filePath, false)
+}
+
+func (s *BackupService) executeRestore(ctx context.Context, conn *connection.StoredConnection, filePath string, collectPostgresDiagnostics bool) ([]byte, error) {
+	if conn.Type == "sqlite" {
+		return nil, sqlite.Restore(ctx, filePath, conn.DatabaseName)
+	}
+	if err := validateToolConnection(conn); err != nil {
+		return nil, err
+	}
+	if _, ok := restoreTools[conn.Type]; !ok {
+		return nil, fmt.Errorf("unsupported database type: %s", conn.Type)
 	}
 
-	tunnel, effectiveHost, effectivePort, err := s.setupSSHTunnelIfNeeded(conn)
+	tunnel, effectiveHost, effectivePort, err := s.setupSSHTunnelIfNeeded(ctx, conn)
 	if err != nil {
-		return fmt.Errorf("failed to setup SSH tunnel: %v", err)
+		return nil, fmt.Errorf("failed to setup SSH tunnel: %w", err)
 	}
 	if tunnel != nil {
 		defer tunnel.Stop()
@@ -67,206 +93,90 @@ func (s *BackupService) RestoreBackup(backupID string, connectionID string) erro
 	var cmd *exec.Cmd
 	switch conn.Type {
 	case "postgresql":
-		cmd = s.createPsqlRestoreCmd(conn, filePath)
-	case "mysql", "mariadb":
-		cmd = s.createMySQLRestoreCmd(conn, filePath)
-	case "mongodb":
-		cmd = s.createMongoRestoreCmd(conn, filePath)
-	default:
-		return fmt.Errorf("unsupported database type for restore: %s", conn.Type)
-	}
-
-	if cmd == nil {
-		return fmt.Errorf("restore tool not found for %s. Please ensure %s is installed", conn.Type, restoreTools[conn.Type])
-	}
-
-	output, err := cmd.CombinedOutput()
-	return s.validateRestoreOutput(conn.Type, conn.DatabaseName, output, err)
-}
-
-func (s *BackupService) validateRestoreOutput(dbType, dbName string, output []byte, cmdErr error) error {
-	switch dbType {
-	case "postgresql":
-		return s.validatePostgreSQLRestore(output, cmdErr)
-	case "mysql", "mariadb":
-		return s.validateMySQLRestore(dbName, output, cmdErr)
-	case "mongodb":
-		return s.validateMongoDBRestore(dbName, output, cmdErr)
-	default:
-		return fmt.Errorf("unsupported database type: %s", dbType)
-	}
-}
-
-func (s *BackupService) validatePostgreSQLRestore(output []byte, cmdErr error) error {
-	outputStr := string(output)
-	lines := strings.Split(outputStr, "\n")
-
-	var criticalErrors []string
-
-	for _, line := range lines {
-		if !strings.Contains(line, "ERROR:") {
-			continue
+		if cmd = s.createPsqlRestoreCmd(conn); cmd == nil {
+			break
 		}
+		if collectPostgresDiagnostics {
+			cmd.Args = append(cmd.Args, "-q", "-v", "ON_ERROR_STOP=0")
+			cmd.Env = append(cmd.Env, "PGOPTIONS=-c lc_messages=C")
+		}
+		input, closeInput, err := openPostgresBackup(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("open PostgreSQL backup: %w", err)
+		}
+		defer closeInput()
+		if cmd.Stdin, err = postgresRestoreInput(input); err != nil {
+			return nil, fmt.Errorf("read PostgreSQL backup header: %w", err)
+		}
+	case "mysql", "mariadb":
+		if cmd = s.createMySQLRestoreCmd(conn); cmd == nil {
+			break
+		}
+		file, err := os.Open(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("open MySQL backup: %w", err)
+		}
+		defer file.Close()
+		cmd.Stdin = file
+	case "mongodb":
+		var cleanup func()
+		if cmd, cleanup, err = s.createMongoRestoreCmd(conn, filePath); err != nil {
+			return nil, err
+		}
+		defer cleanup()
+	}
+	if cmd == nil {
+		return nil, fmt.Errorf("restore tool not found for %s. Please ensure %s is installed", conn.Type, restoreTools[conn.Type])
+	}
 
-		if isCriticalPostgreSQLError(line) {
+	restore := operationCommand(ctx, cmd)
+	if collectPostgresDiagnostics {
+		return boundedOutput(restore, true)
+	}
+	output, err := boundedOutput(restore, false)
+	return output, validateRestoreOutput(conn.Type, conn.DatabaseName, output, err)
+}
+
+func validateRestoreOutput(dbType, dbName string, output []byte, cmdErr error) error {
+	if dbType == "postgresql" {
+		return validatePostgreSQLRestore(output, cmdErr)
+	}
+	if cmdErr == nil {
+		return nil
+	}
+	details := string(output)
+	if details == "" {
+		details = cmdErr.Error()
+	}
+	return fmt.Errorf("restore failed for database '%s': %s", dbName, details)
+}
+
+var nonCriticalPostgreSQLErrors = []string{"WARNING:", "must be member of role", "no privileges", "NOTICE:"}
+
+func validatePostgreSQLRestore(output []byte, cmdErr error) error {
+	lines := strings.Split(string(output), "\n")
+	var criticalErrors []string
+	for _, line := range lines {
+		if strings.Contains(line, "ERROR:") && !slices.ContainsFunc(nonCriticalPostgreSQLErrors, func(pattern string) bool {
+			return strings.Contains(line, pattern)
+		}) {
+			if strings.Contains(line, "already exists") {
+				return fmt.Errorf("restore failed: target database must be empty. See documentation for restore best practices.\n\nError details:\n%s", line)
+			}
 			criticalErrors = append(criticalErrors, line)
 		}
 	}
-
 	if len(criticalErrors) > 0 {
-		for _, errLine := range criticalErrors {
-			if strings.Contains(errLine, "already exists") {
-				return fmt.Errorf("restore failed: target database must be empty. See documentation for restore best practices.\n\nError details:\n%s", errLine)
-			}
-		}
 		return fmt.Errorf("restore failed with %d error(s):\n%s", len(criticalErrors), strings.Join(criticalErrors, "\n"))
 	}
-
-	if cmdErr != nil {
-		return fmt.Errorf("restore failed: %s", cmdErr.Error())
+	if cmdErr == nil {
+		return nil
 	}
-
-	return nil
-}
-
-func (s *BackupService) validateMySQLRestore(dbName string, output []byte, cmdErr error) error {
-	if cmdErr != nil {
-		outputStr := string(output)
-		if outputStr == "" {
-			outputStr = cmdErr.Error()
-		}
-		return fmt.Errorf("restore failed for database '%s': %s", dbName, outputStr)
-	}
-	return nil
-}
-
-func (s *BackupService) validateMongoDBRestore(dbName string, output []byte, cmdErr error) error {
-	if cmdErr != nil {
-		outputStr := string(output)
-		if outputStr == "" {
-			outputStr = cmdErr.Error()
-		}
-		return fmt.Errorf("restore failed for database '%s': %s", dbName, outputStr)
-	}
-	return nil
-}
-
-func isCriticalPostgreSQLError(line string) bool {
-	nonCriticalPatterns := []string{
-		"WARNING:",
-		"must be member of role",
-		"no privileges",
-		"NOTICE:",
-	}
-
-	for _, pattern := range nonCriticalPatterns {
-		if strings.Contains(line, pattern) {
-			return false
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "psql:") || strings.HasPrefix(line, "FATAL:") || strings.HasPrefix(line, "PANIC:") {
+			return fmt.Errorf("restore failed: %s: %w", line, cmdErr)
 		}
 	}
-
-	return true
-}
-
-func (s *BackupService) verifyRestoreTools(dbType string) error {
-	if _, exists := restoreTools[dbType]; !exists {
-		return fmt.Errorf("unsupported database type: %s", dbType)
-	}
-	return nil
-}
-
-func (s *BackupService) findDatabaseRestorePath(dbType string) string {
-	if path := common.FindBinaryPath(dbType, restoreTools[dbType]); path != "" {
-		return path
-	}
-	return ""
-}
-
-func (s *BackupService) createPsqlRestoreCmd(conn *connection.StoredConnection, backupPath string) *exec.Cmd {
-	binaryPath := s.findDatabaseRestorePath("postgresql")
-	if binaryPath == "" {
-		fmt.Printf("ERROR: psql binary not found. Please install PostgreSQL client tools.\n")
-		return nil
-	}
-
-	binPath := filepath.Join(binaryPath, common.GetPlatformExecutableName(restoreTools["postgresql"]))
-
-	// Use -v ON_ERROR_STOP=1 to exit immediately on first error
-	// This ensures errors are properly caught
-	cmd := exec.Command(binPath,
-		"-h", conn.Host,
-		"-p", fmt.Sprintf("%d", conn.Port),
-		"-U", conn.Username,
-		"-d", conn.DatabaseName,
-		"-f", backupPath,
-		"-v", "ON_ERROR_STOP=1", // Exit on first error
-	)
-
-	cmd.Env = append(os.Environ(), fmt.Sprintf("PGPASSWORD=%s", conn.Password))
-	return cmd
-}
-
-func (s *BackupService) createMySQLRestoreCmd(conn *connection.StoredConnection, backupPath string) *exec.Cmd {
-	binaryPath := s.findDatabaseRestorePath(conn.Type)
-	if binaryPath == "" {
-		fmt.Printf("ERROR: mysql binary not found. Please install MySQL/MariaDB client tools.\n")
-		return nil
-	}
-
-	binPath := filepath.Join(binaryPath, common.GetPlatformExecutableName(restoreTools[conn.Type]))
-
-	args := []string{
-		"-h", conn.Host,
-		"-P", fmt.Sprintf("%d", conn.Port),
-		"-u", conn.Username,
-		fmt.Sprintf("-p%s", conn.Password),
-	}
-
-	if !conn.SSL {
-		args = append(args, "--skip-ssl")
-	} else {
-		args = append(args, "--ssl-mode=REQUIRED")
-	}
-
-	args = append(args, conn.DatabaseName)
-
-	cmd := exec.Command(binPath, args...)
-
-	file, err := os.Open(backupPath)
-	if err != nil {
-		fmt.Printf("ERROR: failed to open backup file: %v\n", err)
-		return nil
-	}
-
-	cmd.Stdin = file
-	return cmd
-}
-
-func (s *BackupService) createMongoRestoreCmd(conn *connection.StoredConnection, backupPath string) *exec.Cmd {
-	binaryPath := s.findDatabaseRestorePath("mongodb")
-	if binaryPath == "" {
-		fmt.Printf("ERROR: mongorestore binary not found. Please install MongoDB Database Tools.\n")
-		return nil
-	}
-
-	binPath := filepath.Join(binaryPath, common.GetPlatformExecutableName(restoreTools["mongodb"]))
-
-	backupDir := filepath.Dir(backupPath)
-
-	args := []string{
-		"--host", conn.Host,
-		"--port", fmt.Sprintf("%d", conn.Port),
-		"--db", conn.DatabaseName,
-		backupDir,
-	}
-
-	if conn.Username != "" {
-		args = append(args, "--username", conn.Username)
-	}
-
-	if conn.Password != "" {
-		args = append(args, "--password", conn.Password)
-	}
-
-	return exec.Command(binPath, args...)
+	return fmt.Errorf("restore failed: %w", cmdErr)
 }

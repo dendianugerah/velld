@@ -1,85 +1,130 @@
-'use client';
+"use client";
 
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { Search, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { PageHeader } from "@/components/layout/page-header";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { buttonVariants } from "@/components/ui/button";
 import { useConnections } from "@/hooks/use-connections";
-import { ConnectionsTableSkeleton } from "@/components/ui/skeleton/connections-table";
-import { EmptyState } from '@/components/ui/empty-state';
-import { useState } from 'react';
-import { ConnectionListHeader } from './connection-list/header';
-import { ConnectionsTable } from './connection-list/connections-table';
-import { BackupScheduleDialog } from './connection-list/backup-schedule-dialog';
-import { EditConnectionDialog } from './connection-list/edit-connection-dialog';
-import { DeleteConnectionDialog } from './connection-list/delete-connection-dialog';
-import { DiscoverDatabasesModal } from './discover-databases-modal';
-import { AddConnectionDialog } from './add-connection-dialog';
-import { Database } from 'lucide-react';
-import type { Connection } from '@/types/connection';
+import { typeLabels } from "@/types/base";
+import { ConnectionsTable } from "./connection-list/connections-table";
+import { BackupIllustration } from "@/components/ui/backup-illustration";
 
 export function ConnectionsList() {
-  const { connections, isLoading } = useConnections();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [scheduleDialogConnection, setScheduleDialogConnection] = useState<string | null>(null);
-  const [editDialogConnection, setEditDialogConnection] = useState<string | null>(null);
-  const [deleteDialogConnection, setDeleteDialogConnection] = useState<Connection | null>(null);
-  const [discoverConnectionId, setDiscoverConnectionId] = useState<string | null>(null);
-
-  const filteredConnections = connections?.filter(connection => 
-    connection.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    connection.host.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (connection.database || '').toLowerCase().includes(searchQuery.toLowerCase())
+  const { connections, isLoading, error, refetch } = useConnections();
+  const [search, setSearch] = useState("");
+  const [engine, setEngine] = useState("all");
+  const filtered = useMemo(
+    () =>
+      (connections ?? []).filter(
+        (connection) =>
+          (engine === "all" || connection.type === engine) &&
+          [
+            connection.name,
+            connection.host,
+            connection.database,
+            connection.database_name,
+            typeLabels[connection.type],
+          ].some((value) =>
+            value?.toLowerCase().includes(search.trim().toLowerCase()),
+          ),
+      ),
+    [connections, engine, search],
   );
 
   return (
-    <div className="col-span-3 space-y-3">
-      <ConnectionListHeader 
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        actionButton={<AddConnectionDialog />}
-        resultCount={searchQuery ? filteredConnections?.length : undefined}
-        totalCount={connections?.length}
+    <>
+      <PageHeader
+        title="Connections"
+        action={
+          !!connections?.length || error ? (
+            <Link href="/connections/new" className={buttonVariants()}>
+              <Plus aria-hidden="true" />
+              Add connection
+            </Link>
+          ) : undefined
+        }
       />
-      
-      {isLoading ? (
-        <ConnectionsTableSkeleton />
-      ) : filteredConnections && filteredConnections.length > 0 ? (
-        <ConnectionsTable
-          connections={filteredConnections}
-          onEdit={setEditDialogConnection}
-          onDelete={setDeleteDialogConnection}
-          onSchedule={setScheduleDialogConnection}
-          onDiscover={(connection) => setDiscoverConnectionId(connection.id)}
-        />
+      {(isLoading || !!connections?.length) && (
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row">
+          <div className="relative min-w-0 flex-1 sm:max-w-sm">
+            <Search
+              className="pointer-events-none absolute start-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              aria-label="Search connections"
+              type="search"
+              placeholder="Search connections…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="block w-full ps-9"
+            />
+          </div>
+          <Select
+            aria-label="Filter by database engine"
+            value={engine}
+            onValueChange={(value) => {
+              if (value) setEngine(value);
+            }}
+            items={{ all: "All engines", ...typeLabels }}
+            className="w-full sm:w-40"
+          >
+            <Select.Option value="all">All engines</Select.Option>
+            {Object.entries(typeLabels).map(([value, label]) => (
+              <Select.Option key={value} value={value}>
+                {label}
+              </Select.Option>
+            ))}
+          </Select>
+        </div>
+      )}
+      {error ? (
+        <div role="alert" className="rounded-lg border p-6 text-sm">
+          Couldn’t load connections.
+          <div className="mt-4">
+            <Button variant="secondary" onClick={() => refetch()}>
+              Try again
+            </Button>
+          </div>
+        </div>
+      ) : isLoading ? (
+        <div className="rounded-lg border p-5">
+          {[1, 2, 3].map((key) => (
+            <Skeleton key={key} className="mb-3 h-12 w-full last:mb-0" />
+          ))}
+        </div>
+      ) : filtered.length ? (
+        <ConnectionsTable connections={filtered} />
       ) : (
-        <EmptyState
-          icon={Database}
-          title="No database connections"
-          description="Get started by adding your first database connection."
-          variant="minimal"
-        />
+        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-xl border bg-muted/25 px-5 py-12 text-center">
+          <BackupIllustration className="mb-5 w-[180px] max-w-full" />
+          <h2 className="text-xl font-semibold tracking-[-0.035em]">
+            {connections?.length ? "No matches" : "No connections yet"}
+          </h2>
+          <div className="mt-5">
+            {connections?.length ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setSearch("");
+                  setEngine("all");
+                }}
+              >
+                Clear filters
+              </Button>
+            ) : (
+              <Link href="/connections/new" className={buttonVariants()}>
+                Add connection
+              </Link>
+            )}
+          </div>
+        </div>
       )}
-
-      <BackupScheduleDialog
-        connectionId={scheduleDialogConnection}
-        connection={connections?.find(c => c.id === scheduleDialogConnection)}
-        onClose={() => setScheduleDialogConnection(null)}
-      />
-
-      <EditConnectionDialog
-        connectionId={editDialogConnection}
-        onClose={() => setEditDialogConnection(null)}
-      />
-
-      <DeleteConnectionDialog
-        connection={deleteDialogConnection}
-        onClose={() => setDeleteDialogConnection(null)}
-      />
-
-      {discoverConnectionId && (
-        <DiscoverDatabasesModal
-          connectionId={discoverConnectionId}
-          open={!!discoverConnectionId}
-          onOpenChange={(open) => !open && setDiscoverConnectionId(null)}
-        />
-      )}
-    </div>
+    </>
   );
 }

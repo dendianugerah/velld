@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { saveConnection, testConnection, getConnection, getConnections, updateConnection, deleteConnection, updateSelectedDatabases } from '@/lib/api/connections';
 import { ConnectionForm } from '@/types/connection';
 import { useToast } from '@/hooks/use-toast';
+import { ApiError } from '@/lib/api-client';
 
 export function useConnections() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const { data: connections, isLoading } = useQuery({
+  const { data: connections, isLoading, error, refetch } = useQuery({
     queryKey: ['connections'],
     queryFn: getConnections,
   });
@@ -99,6 +100,8 @@ export function useConnections() {
   return {
     connections,
     isLoading,
+    error,
+    refetch,
     addConnection,
     isAdding,
     editConnection,
@@ -117,5 +120,6 @@ export function useConnection(id: string | null) {
       return getConnection(id!);
     },
     enabled: !!id,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 3,
   });
 }

@@ -1,24 +1,22 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { checkIsAllowRegister, isAuthenticated } from "@/lib/helper";
-
-const publicPaths = ["/login", "/register"];
+import { isAuthenticated } from "@/lib/helper";
 
 export function AuthMiddleware({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const isLogin = pathname === "/login";
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated() && !publicPaths.includes(pathname)) {
-      router.push("/login");
-    } else if (isAuthenticated() && publicPaths.includes(pathname)) {
-      router.push("/");
-    } else if (!checkIsAllowRegister() && pathname === "/register") {
-      router.push("/login");
+    const authenticated = isAuthenticated();
+    setSignedIn(authenticated);
+    if (authenticated === isLogin) {
+      router.replace(authenticated ? "/" : "/login");
     }
-  }, [pathname, router]);
+  }, [isLogin, router]);
 
-  return <>{children}</>;
+  return signedIn === !isLogin ? <>{children}</> : null;
 }

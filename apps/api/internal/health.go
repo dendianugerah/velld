@@ -1,12 +1,15 @@
 package internal
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
 )
+
+var Version string
 
 type HealthHandler struct {
 	startTime time.Time
@@ -24,7 +27,7 @@ type HealthDetails struct {
 
 type HealthResponse struct {
 	Status  string        `json:"status"`
-	Version string        `json:"version"`
+	Version string        `json:"version,omitempty"`
 	Uptime  string        `json:"uptime"`
 	Details HealthDetails `json:"details"`
 }
@@ -48,13 +51,14 @@ func (h *HealthHandler) CheckHealth(w http.ResponseWriter, r *http.Request) {
 		Timestamp: now,
 	}
 
-	// Check database connection
-	if err := h.db.Ping(); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := h.db.PingContext(ctx); err != nil {
 		dbHealth.Status = "down"
 	}
 
 	response := HealthResponse{
-		Version: "v0.1.0",
+		Version: Version,
 		Status:  "up",
 		Uptime:  fmt.Sprintf("%dd %dh %dm", days, hours, minutes),
 		Details: HealthDetails{
@@ -62,7 +66,7 @@ func (h *HealthHandler) CheckHealth(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	// If any component is down, mark overall status as down
+	w.Header().Set("Content-Type", "application/json")
 	if dbHealth.Status == "down" {
 		response.Status = "down"
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -70,6 +74,5 @@ func (h *HealthHandler) CheckHealth(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
 }

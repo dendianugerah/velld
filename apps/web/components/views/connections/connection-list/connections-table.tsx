@@ -1,306 +1,102 @@
-'use client';
+"use client";
 
-import { formatSize, getScheduleFrequency } from '@/lib/helper';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { 
-  Table, 
-  TableBody, 
-  TableCell, 
-  TableHead, 
-  TableHeader, 
-  TableRow 
-} from '@/components/ui/table';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { 
-  Play, 
-  CheckCircle2, 
-  Pencil, 
-  Trash2,
-  Settings2,
-  ArrowUpDown,
-  Database,
-  MoreHorizontal
-} from 'lucide-react';
-import { cn } from '@/lib/utils';
-import type { Connection } from '@/types/connection';
-import { typeLabels } from '@/types/base';
-import { useBackup } from '@/hooks/use-backup';
-import { useState } from 'react';
-
-interface ConnectionsTableProps {
-  connections: Connection[];
-  onEdit: (connectionId: string) => void;
-  onDelete: (connection: Connection) => void;
-  onSchedule: (connectionId: string) => void;
-  onDiscover?: (connection: Connection) => void;
-}
-
-type SortField = 'name' | 'type' | 'status' | 'size' | 'lastBackup';
-type SortOrder = 'asc' | 'desc';
+import Link from "next/link";
+import { useState } from "react";
+import { ArrowDown, ArrowUp, Clock3 } from "lucide-react";
+import { Surface } from "@/components/ui/surface";
+import { DatabaseMark } from "@/components/ui/database-mark";
+import { typeLabels } from "@/types/base";
+import { connectionTime, scheduleLabel } from "../connection-utils";
+import type { Connection } from "@/types/connection";
 
 export function ConnectionsTable({
   connections,
-  onEdit,
-  onDelete,
-  onSchedule,
-  onDiscover,
-}: ConnectionsTableProps) {
-  const { createBackup, isCreating } = useBackup();
-  const [sortField, setSortField] = useState<SortField>('name');
-  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
-  const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
-
-  const handleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortField(field);
-      setSortOrder('asc');
-    }
-  };
-
-  const sortedConnections = [...connections].sort((a, b) => {
-    let comparison = 0;
-    
-    switch (sortField) {
-      case 'name':
-        comparison = a.name.localeCompare(b.name);
-        break;
-      case 'type':
-        comparison = a.type.localeCompare(b.type);
-        break;
-      case 'status':
-        comparison = a.status.localeCompare(b.status);
-        break;
-      case 'size':
-        comparison = (a.database_size || 0) - (b.database_size || 0);
-        break;
-      case 'lastBackup':
-        const aTime = a.last_backup_time ? new Date(a.last_backup_time).getTime() : 0;
-        const bTime = b.last_backup_time ? new Date(b.last_backup_time).getTime() : 0;
-        comparison = aTime - bTime;
-        break;
-    }
-    
-    return sortOrder === 'asc' ? comparison : -comparison;
-  });
-
-  const SortButton = ({ field, children }: { field: SortField; children: React.ReactNode }) => (
-    <button
-      onClick={() => handleSort(field)}
-      className="flex items-center gap-1 hover:text-foreground transition-colors"
-    >
-      {children}
-      <ArrowUpDown className={cn(
-        "h-3 w-3 transition-opacity",
-        sortField === field ? "opacity-100" : "opacity-0 group-hover:opacity-50"
-      )} />
-    </button>
+}: {
+  connections: Connection[];
+}) {
+  const [sort, setSort] = useState<"name" | "lastBackup">("name");
+  const [ascending, setAscending] = useState(true);
+  const sorted = [...connections].sort(
+    (a, b) =>
+      (ascending ? 1 : -1) *
+      (sort === "name"
+        ? a.name.localeCompare(b.name)
+        : (Date.parse(a.last_backup_time || "") || 0) -
+          (Date.parse(b.last_backup_time || "") || 0)),
   );
+  function sortBy(field: typeof sort) {
+    setSort(field);
+    setAscending(sort === field ? !ascending : true);
+  }
+  const SortIcon = ascending ? ArrowUp : ArrowDown;
 
   return (
-    <div className="w-full">
-      <TooltipProvider>
-        <div className="overflow-hidden">
-          <Table>
-            <TableHeader className="border-b border-border/50">
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[280px] group font-semibold text-foreground/90 h-11">
-                  <SortButton field="name">Name</SortButton>
-                </TableHead>
-                <TableHead className="group font-semibold text-foreground/90 h-11">
-                  <SortButton field="type">Type</SortButton>
-                </TableHead>
-                <TableHead className="font-semibold text-foreground/90 h-11">Host</TableHead>
-                <TableHead className="font-semibold text-foreground/90 h-11">Schedule</TableHead>
-                <TableHead className="group font-semibold text-foreground/90 h-11">
-                  <SortButton field="lastBackup">Last Backup</SortButton>
-                </TableHead>
-                <TableHead className="group text-right font-semibold text-foreground/90 h-11">
-                  <SortButton field="size">Size</SortButton>
-                </TableHead>
-                <TableHead className="text-right font-semibold text-foreground/90 h-11">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sortedConnections.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="h-32">
-                    <div className="flex flex-col items-center justify-center gap-3 text-muted-foreground">
-                      <div className="flex items-center justify-center w-12 h-12 rounded-full bg-muted">
-                        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
-                        </svg>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-sm font-medium">No connections found</p>
-                        <p className="text-xs text-muted-foreground/60 mt-1">Try adjusting your search or add a new connection</p>
-                      </div>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                sortedConnections.map((connection) => {
-                  const scheduleFrequency = getScheduleFrequency(connection.cron_schedule);
-                  
-                  return (
-                    <TableRow 
-                      key={connection.id} 
-                      className="group border-b border-border/40 hover:bg-accent/20 transition-all duration-150"
-                    >
-                      <TableCell className="font-medium py-3.5">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="truncate block max-w-[260px] font-medium cursor-help text-foreground">
-                              {connection.name}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" align="start">
-                            <p>{connection.name}</p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TableCell>
-                      <TableCell className="py-3.5">
-                        <Badge variant="secondary" className="text-xs font-medium bg-accent/50 hover:bg-accent/70 border-0 px-2.5 py-0.5">
-                          {typeLabels[connection.type]}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-3.5">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="text-sm text-muted-foreground/90 truncate block max-w-[180px] font-mono text-[13px] cursor-help">
-                              {connection.host}:{connection.port}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" align="start">
-                            <p className="font-mono text-xs">{connection.host}:{connection.port}</p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TableCell>
-                      <TableCell className="py-3.5">
-                        {connection.backup_enabled ? (
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-green-600 dark:text-green-500" />
-                            <span className="text-sm font-medium text-foreground/80">
-                              {scheduleFrequency || 'Enabled'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-sm text-muted-foreground/60">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="py-3.5">
-                        {connection.last_backup_time ? (
-                          <span className="text-sm text-muted-foreground/90 font-medium">
-                            {new Date(connection.last_backup_time).toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
-                          </span>
-                        ) : (
-                          <span className="text-sm text-muted-foreground/60">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right py-3.5">
-                        <span className="text-sm font-semibold text-foreground/90">
-                          {formatSize(connection.database_size)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right py-3.5">
-                        <div className="flex items-center justify-end gap-1">
-                          <Tooltip delayDuration={300}>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => createBackup(connection.id)}
-                                disabled={isCreating}
-                                className="h-8 w-8 p-0 hover:bg-accent/80 transition-all duration-150"
-                              >
-                                <Play className="h-3.5 w-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent side="top">
-                              <p className="text-xs">Backup Now</p>
-                            </TooltipContent>
-                          </Tooltip>
-                          
-                          <DropdownMenu 
-                            open={openDropdownId === connection.id}
-                            onOpenChange={(open) => setOpenDropdownId(open ? connection.id : null)}
-                          >
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0 hover:bg-accent/80 transition-all duration-150"
-                              >
-                                <MoreHorizontal className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-[160px]">
-                              {onDiscover && connection.type !== 'redis' && (
-                                <DropdownMenuItem 
-                                  onClick={() => {
-                                    setOpenDropdownId(null);
-                                    onDiscover(connection);
-                                  }}
-                                >
-                                  <Database className="mr-2 h-4 w-4" />
-                                  Discover
-                                </DropdownMenuItem>
-                              )}
-                              <DropdownMenuItem 
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  onSchedule(connection.id);
-                                }}
-                              >
-                                <Settings2 className="mr-2 h-4 w-4" />
-                                Schedule
-                              </DropdownMenuItem>
-                              <DropdownMenuItem 
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  onEdit(connection.id);
-                                }}
-                              >
-                                <Pencil className="mr-2 h-4 w-4" />
-                                Edit
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem 
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  onDelete(connection);
-                                }}
-                                className="text-destructive focus:text-destructive"
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      </TooltipProvider>
-    </div>
+    <Surface className="data-surface">
+      <div className="table-heading hidden grid-cols-[minmax(0,1fr)_150px_150px] items-center gap-4 border-b px-5 py-3 md:grid">
+        <button
+          type="button"
+          onClick={() => sortBy("name")}
+          className="flex w-fit items-center gap-2 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label={`Sort by name${sort === "name" ? (ascending ? ", descending" : ", ascending") : ""}`}
+        >
+          Connection
+          {sort === "name" && (
+            <SortIcon className="h-3 w-3" aria-hidden="true" />
+          )}
+        </button>
+        <span>Schedule</span>
+        <button
+          type="button"
+          onClick={() => sortBy("lastBackup")}
+          className="flex w-fit items-center gap-2 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label="Sort by last backup"
+        >
+          Last backup
+          {sort === "lastBackup" && (
+            <SortIcon className="h-3 w-3" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      {sorted.map((connection) => {
+        const href = `/connections/${connection.id}`;
+        return (
+          <div
+            key={connection.id}
+            className="grid grid-cols-1 items-center gap-x-4 gap-y-3 border-b px-4 py-4 last:border-b-0 sm:px-5 md:grid-cols-[minmax(0,1fr)_150px_150px]"
+          >
+            <div className="min-w-0">
+              <Link
+                href={href}
+                className="group flex w-fit max-w-full items-center gap-3 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+              >
+                <DatabaseMark type={connection.type} />
+                <div className="min-w-0">
+                  <p className="break-words text-[13px] font-medium group-hover:underline group-hover:underline-offset-4">
+                    {connection.name}
+                  </p>
+                  <p className="mt-1 break-all text-[11px] text-muted-foreground">
+                    {typeLabels[connection.type] ?? connection.type}
+                    {connection.type !== "d1" && ` · ${connection.host}`}
+                  </p>
+                </div>
+              </Link>
+            </div>
+            <div className="col-start-1 row-start-2 flex flex-wrap items-center gap-x-6 gap-y-2 ps-[52px] text-[11px] md:contents">
+              <Link
+                href={`${href}?tab=schedule`}
+                className="inline-flex w-fit items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Clock3 className="h-3 w-3" aria-hidden="true" />
+                {scheduleLabel(connection)}
+              </Link>
+              <span className="text-muted-foreground">
+                <span className="md:hidden">Last backup </span>
+                {connectionTime(connection.last_backup_time)}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </Surface>
   );
 }

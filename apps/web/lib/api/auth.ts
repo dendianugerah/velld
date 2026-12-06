@@ -1,20 +1,17 @@
-import { Auth, AuthResponse, Profile } from "@/types/auth";
-import { apiRequest } from "@/lib/api-client";
+import { Auth, Profile } from "@/types/auth";
+import { apiRequest, isRecord } from "@/lib/api-client";
 
-export async function login(auth: Auth): Promise<AuthResponse> {
-  const response = await apiRequest<AuthResponse>('/api/auth/login', {
+export async function login(auth: Auth): Promise<void> {
+  const response = await apiRequest<unknown>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify(auth),
+    auth: 'public',
   });
+  if (!isRecord(response) || !isRecord(response.data) ||
+      typeof response.data.token !== 'string' || !response.data.token.trim()) {
+    throw new Error('The API did not return a valid sign-in token.');
+  }
   localStorage.setItem('token', response.data.token);
-  return response;
-}
-
-export async function register(auth: Auth): Promise<void> {
-  await apiRequest('/api/auth/register', {
-    method: 'POST',
-    body: JSON.stringify(auth),
-  });
 }
 
 export async function getProfile(): Promise<Profile> {

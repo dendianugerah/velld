@@ -1,267 +1,181 @@
 "use client";
 
 import { useState } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { Bell, Mail, Info, Webhook } from "lucide-react";
+import { FormFieldGroup, FormFieldRow } from "@/components/ui/form-field";
+import { Mail, Webhook } from "lucide-react";
 import { useSettings } from "@/hooks/use-settings";
-import { Skeleton } from "@/components/ui/skeleton";
-import { UpdateSettingsRequest } from "@/types/settings";
-
-type SettingsValue = string | number | boolean;
+import { activeNotificationChanges } from "@/lib/notification-draft";
+import type { UpdateSettingsRequest } from "@/types/settings";
+import {
+  SettingsCard,
+  SettingsInput,
+  SettingsSection,
+  SettingsSwitch,
+} from "./settings-section";
 
 export function NotificationSettings() {
-  const { settings, isLoading, updateSettings, isUpdating } = useSettings();
-  const [formValues, setFormValues] = useState<UpdateSettingsRequest>({});
+  const { settings, isLoading, error, refetch, updateSettings, isUpdating } =
+    useSettings();
+  const [changes, setChanges] = useState<UpdateSettingsRequest>({});
+  const env = settings?.env_configured ?? {};
+  const activeChanges = activeNotificationChanges(changes, {
+    notify_email: !!settings?.notify_email,
+    notify_webhook: !!settings?.notify_webhook,
+  });
 
-  if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <Skeleton className="h-6 w-48" />
-          <Skeleton className="h-4 w-64 mt-2" />
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="flex items-center justify-between p-4 rounded-lg border">
-              <div className="flex items-center gap-3">
-                <Skeleton className="h-10 w-10 rounded-md" />
-                <div>
-                  <Skeleton className="h-5 w-32" />
-                  <Skeleton className="h-4 w-48 mt-1" />
-                </div>
-              </div>
-              <Skeleton className="h-6 w-12" />
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-    );
-  }
-
+  const change = (patch: UpdateSettingsRequest) =>
+    setChanges((prev) => ({ ...prev, ...patch }));
+  const toggle =
+    (field: "notify_email" | "notify_webhook") => (checked: boolean) =>
+      void updateSettings({ [field]: checked }).catch(() => {});
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (Object.keys(formValues).length > 0) {
-      updateSettings(formValues);
-    }
-  };
-
-  const handleSwitchChange = async (field: keyof UpdateSettingsRequest, checked: boolean) => {
-    try {
-      setFormValues(prev => ({ ...prev, [field]: checked }));
-      await updateSettings({ [field]: checked });
-    } catch (error) {
-      setFormValues(prev => ({ ...prev, [field]: !checked }));
-      console.error(`Failed to update ${field}:`, error);
-    }
-  };
-
-  const handleChange = (field: keyof UpdateSettingsRequest, value: SettingsValue) => {
-    setFormValues(prev => ({ ...prev, [field]: value }));
+    if (Object.keys(activeChanges).length)
+      void updateSettings(activeChanges).then(
+        () =>
+          setChanges((previous) => {
+            const remaining = { ...previous };
+            for (const key of Object.keys(activeChanges))
+              delete remaining[key as keyof UpdateSettingsRequest];
+            return remaining;
+          }),
+        () => {},
+      );
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-lg">Notifications</CardTitle>
-        <CardDescription>Configure how you receive backup notifications</CardDescription>
-      </CardHeader>
-      <CardContent>
+    <SettingsSection
+      id="notifications"
+      title="Notifications"
+      description="For failed backups and restore checks."
+      isLoading={isLoading}
+      error={error}
+      onRetry={refetch}
+    >
+      {settings && (
         <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="flex items-start gap-3 p-4 rounded-lg border bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-900">
-            <Info className="w-5 h-5 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-blue-900 dark:text-blue-100">
-                Notifications for Failed Backups Only
-              </p>
-              <p className="text-xs text-blue-700 dark:text-blue-300">
-                You will only receive notifications when a backup fails. Successful backups run silently in the background.
-              </p>
-            </div>
-          </div>
-
-          {/* Dashboard Notifications */}
-          <div className="flex items-center justify-between p-4 rounded-lg border bg-background/50">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-md bg-primary/10">
-                <Bell className="w-4 h-4 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium">Dashboard Notifications</p>
-                <p className="text-xs text-muted-foreground">
-                  Show notifications in the dashboard
-                </p>
-              </div>
-            </div>
-            <Switch
-              checked={settings?.notify_dashboard ?? false}
-              disabled={isUpdating}
-              onCheckedChange={(checked) => handleSwitchChange('notify_dashboard', checked)}
-            />
-          </div>
-
-          {/* Email Notifications */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-4 rounded-lg border bg-background/50">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-md bg-primary/10">
-                  <Mail className="w-4 h-4 text-primary" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium">Email Notifications</p>
-                  <p className="text-xs text-muted-foreground">
-                    Receive notifications via email
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={settings?.notify_email ?? false}
+          <SettingsCard>
+            <div className="space-y-3">
+              <SettingsSwitch
+                id="notify-email"
+                label="Email"
+                aria-label="Email notifications"
+                icon={<Mail />}
+                checked={settings.notify_email}
                 disabled={isUpdating}
-                onCheckedChange={(checked) => handleSwitchChange('notify_email', checked)}
+                onCheckedChange={toggle("notify_email")}
               />
+              {settings.notify_email && (
+                <div className="space-y-4 border-l pl-4 sm:ml-4 sm:pl-6">
+                  <FormFieldGroup>
+                    <SettingsInput
+                      id="notification-email"
+                      label="Email address"
+                      env={env.email}
+                      type="email"
+                      placeholder="your@email.com"
+                      value={changes.email ?? settings.email ?? ""}
+                      disabled={isUpdating || env.email}
+                      onChange={(e) => change({ email: e.target.value })}
+                    />
+                    <FormFieldRow>
+                      <SettingsInput
+                        id="smtp-host"
+                        label="SMTP host"
+                        env={env.smtp_host}
+                        placeholder="smtp.gmail.com"
+                        value={changes.smtp_host ?? settings.smtp_host ?? ""}
+                        disabled={isUpdating || env.smtp_host}
+                        onChange={(e) => change({ smtp_host: e.target.value })}
+                      />
+                      <SettingsInput
+                        id="smtp-port"
+                        label="SMTP port"
+                        env={env.smtp_port}
+                        type="number"
+                        required
+                        min={1}
+                        max={65535}
+                        step={1}
+                        placeholder="587"
+                        value={
+                          changes.smtp_port !== undefined
+                            ? String(changes.smtp_port || "")
+                            : String(settings.smtp_port || "")
+                        }
+                        disabled={isUpdating || env.smtp_port}
+                        onChange={(e) =>
+                          change({ smtp_port: Number(e.target.value) })
+                        }
+                      />
+                    </FormFieldRow>
+                    <SettingsInput
+                      id="smtp-username"
+                      label="SMTP username"
+                      env={env.smtp_username}
+                      placeholder="username"
+                      value={
+                        changes.smtp_username ?? settings.smtp_username ?? ""
+                      }
+                      disabled={isUpdating || env.smtp_username}
+                      onChange={(e) =>
+                        change({ smtp_username: e.target.value })
+                      }
+                    />
+                    <SettingsInput
+                      id="smtp-password"
+                      label="SMTP password"
+                      env={env.smtp_password}
+                      hint="Leave empty to keep the saved password."
+                      type="password"
+                      autoComplete="new-password"
+                      value={changes.smtp_password ?? ""}
+                      disabled={isUpdating || env.smtp_password}
+                      onChange={(e) =>
+                        change({ smtp_password: e.target.value })
+                      }
+                    />
+                  </FormFieldGroup>
+                </div>
+              )}
             </div>
 
-            {settings?.notify_email && (
-              <div className="ml-4 pl-6 border-l-2 space-y-4">
-                <div className="grid gap-2">
-                  <Label className="text-sm">
-                    Email Address
-                    {settings?.env_configured?.email && (
-                      <span className="ml-2 text-xs text-muted-foreground">(set via environment variable)</span>
-                    )}
-                  </Label>
-                  <Input
-                    type="email"
-                    placeholder="your@email.com"
-                    defaultValue={settings?.email || ''}
-                    onChange={(e) => handleChange('email', e.target.value)}
-                    disabled={settings?.env_configured?.email}
-                    className={settings?.env_configured?.email ? 'bg-muted cursor-not-allowed' : ''}
-                  />
-                </div>
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="grid gap-2">
-                    <Label className="text-sm">
-                      SMTP Host
-                      {settings?.env_configured?.smtp_host && (
-                        <span className="ml-2 text-xs text-muted-foreground">(env var)</span>
-                      )}
-                    </Label>
-                    <Input
-                      placeholder="smtp.gmail.com"
-                      defaultValue={settings.smtp_host}
-                      onChange={(e) => handleChange('smtp_host', e.target.value)}
-                      disabled={settings?.env_configured?.smtp_host}
-                      className={settings?.env_configured?.smtp_host ? 'bg-muted cursor-not-allowed' : ''}
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label className="text-sm">
-                      SMTP Port
-                      {settings?.env_configured?.smtp_port && (
-                        <span className="ml-2 text-xs text-muted-foreground">(env var)</span>
-                      )}
-                    </Label>
-                    <Input
-                      type="number"
-                      placeholder="587"
-                      defaultValue={settings?.smtp_port?.toString() || ''}
-                      onChange={(e) => handleChange('smtp_port', parseInt(e.target.value))}
-                      disabled={settings?.env_configured?.smtp_port}
-                      className={settings?.env_configured?.smtp_port ? 'bg-muted cursor-not-allowed' : ''}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid gap-2">
-                  <Label className="text-sm">
-                    SMTP Username
-                    {settings?.env_configured?.smtp_username && (
-                      <span className="ml-2 text-xs text-muted-foreground">(env var)</span>
-                    )}
-                  </Label>
-                  <Input
-                    placeholder="username"
-                    defaultValue={settings.smtp_username}
-                    onChange={(e) => handleChange('smtp_username', e.target.value)}
-                    disabled={settings?.env_configured?.smtp_username}
-                    className={settings?.env_configured?.smtp_username ? 'bg-muted cursor-not-allowed' : ''}
-                  />
-                </div>
-                
-                <div className="grid gap-2">
-                  <Label className="text-sm">
-                    SMTP Password
-                    {settings?.env_configured?.smtp_password && (
-                      <span className="ml-2 text-xs text-muted-foreground">(env var)</span>
-                    )}
-                  </Label>
-                  <Input
-                    type="password"
-                    placeholder="••••••••"
-                    onChange={(e) => handleChange('smtp_password', e.target.value)}
-                    disabled={settings?.env_configured?.smtp_password}
-                    className={settings?.env_configured?.smtp_password ? 'bg-muted cursor-not-allowed' : ''}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Leave empty to keep current password
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Webhook Notifications */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-4 rounded-lg border bg-background/50">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-md bg-primary/10">
-                  <Webhook className="w-4 h-4 text-primary" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium">Webhook Notifications</p>
-                  <p className="text-xs text-muted-foreground">
-                    Send notifications to a webhook URL
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={settings?.notify_webhook ?? false}
+            <div className="space-y-3 border-t pt-6">
+              <SettingsSwitch
+                id="notify-webhook"
+                label="Webhook"
+                aria-label="Webhook notifications"
+                icon={<Webhook />}
+                checked={settings.notify_webhook}
                 disabled={isUpdating}
-                onCheckedChange={(checked) => handleSwitchChange('notify_webhook', checked)}
+                onCheckedChange={toggle("notify_webhook")}
               />
-            </div>
-
-            {settings?.notify_webhook && (
-              <div className="ml-4 pl-6 border-l-2">
-                <div className="grid gap-2">
-                  <Label className="text-sm">Webhook URL</Label>
-                  <Input
+              {settings.notify_webhook && (
+                <div className="border-l pl-4 sm:ml-4 sm:pl-6">
+                  <SettingsInput
+                    id="notification-webhook"
+                    label="Webhook URL"
+                    type="url"
                     placeholder="https://hooks.slack.com/services/..."
-                    defaultValue={settings.webhook_url}
-                    onChange={(e) => handleChange('webhook_url', e.target.value)}
+                    value={changes.webhook_url ?? settings.webhook_url ?? ""}
+                    disabled={isUpdating || env.webhook_url}
+                    env={env.webhook_url}
+                    onChange={(e) => change({ webhook_url: e.target.value })}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Supports Slack, Discord, and custom webhooks
-                  </p>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {Object.keys(formValues).length > 0 && (
-            <div className="pt-4 border-t flex justify-end">
-              <Button type="submit" disabled={isUpdating}>
-                {isUpdating ? "Saving..." : "Save Changes"}
+              )}
+            </div>
+          </SettingsCard>
+          {Object.keys(activeChanges).length > 0 && (
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" loading={isUpdating}>
+                {isUpdating ? "Saving…" : "Save changes"}
               </Button>
             </div>
           )}
         </form>
-      </CardContent>
-    </Card>
+      )}
+    </SettingsSection>
   );
 }

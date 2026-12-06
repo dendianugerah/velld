@@ -1,10 +1,18 @@
 {
   "title": "Documentation",
   "pages": [
+    "---Get started---",
     "index",
     "installation",
+    "databases",
+    "---Backups---",
     "quick-start",
+    "---Restore---",
+    "restore",
+    "restore-check",
     "restore-best-practices",
+    "features",
+    "---Help---",
     "troubleshooting"
   ]
 }

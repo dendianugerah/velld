@@ -1,29 +1,70 @@
 ---
 services:
+  api-volume-init:
+    image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p -m 700 /app/data/tmp
+        find /app/data /app/backups -user root -exec chown -h 10001:10001 {} +
+    volumes:
+      - api_data:/app/data
+      - backup_data:/app/backups
+
   api:
     build:
       context: ./apps/api
       dockerfile: Dockerfile
+    user: "10001:10001"
+    read_only: true
     ports:
-      - "8080:8080"
+      - "${VELLD_BIND_ADDRESS:-127.0.0.1}:8080:8080"
     env_file:
       - .env
+    environment:
+      TMPDIR: /app/data/tmp
     volumes:
       - api_data:/app/data
       - backup_data:/app/backups
+    depends_on:
+      api-volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   web:
     build:
-      context: ./apps/web
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/web/Dockerfile
+    user: "10002:10002"
+    read_only: true
     ports:
-      - "3000:3000"
+      - "${VELLD_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
-      ALLOW_REGISTER: ${ALLOW_REGISTER}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bun", "-e", "const r = await fetch('http://127.0.0.1:3000/api/config'); if (!r.ok) process.exit(1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
 volumes:
