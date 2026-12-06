@@ -68,6 +68,25 @@
 .databaseChip {
   color: var(--brand);
 }
+.switchHint {
+  position: absolute;
+  inset-inline-start: 50%;
+  bottom: calc(100% + 10px);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: normal;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.switchHint svg {
+  color: var(--brand);
+}
 .buildingChip {
   color: var(--ink);
   background: linear-gradient(175deg, #fff, #fafafa);
@@ -105,14 +124,6 @@
 }
 .wordStack {
   display: inline-grid;
-}
-.chipHint {
-  flex-shrink: 0;
-  width: 0.34em;
-  height: 0.34em;
-  margin-inline: -0.04em -0.06em;
-  stroke-width: 2.5;
-  opacity: 0.55;
 }
 .wordStack > span {
   grid-area: 1 / 1;
@@ -178,16 +189,9 @@
   .wordChip:not(:disabled):active {
     transform: rotate(0) scale(0.96);
   }
-  .chipHint {
-    transition: transform 300ms var(--ease), opacity 150ms ease-out;
-  }
   @media (hover: hover) {
     .wordChip:hover:not(:active) {
       transform: rotate(0) translateY(-2px);
-    }
-    .wordChip:hover .chipHint {
-      opacity: 0.8;
-      transform: translateY(0.05em);
     }
   }
 }

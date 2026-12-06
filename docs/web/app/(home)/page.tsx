@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ChevronDown,
   Code2,
   Database,
   PenTool,
@@ -65,28 +64,35 @@ export default function HomePage() {
           <h1 id="hero-title" className="m-0 text-[clamp(42px,7.4vw,100px)] leading-[1.26] font-[650] tracking-[-0.06em] max-[600px]:text-[clamp(24px,8vw,48px)]">
             <span className="block">
               Back up{" "}
-              <button
-                type="button"
-                className={`${styles.wordChip} ${styles.databaseChip}`}
-                onClick={() =>
-                  setDatabaseIndex((index) => (index + 1) % databaseWords.length)
-                }
-                aria-label={`${databaseWords[databaseIndex]} Swap database`}
-              >
-                <span className={styles.chipIcon} aria-hidden="true">
-                  {databaseIcons[databaseIndex] ? (
-                    <Image src={databaseIcons[databaseIndex]!} alt="" width={24} height={24} className="absolute h-[57%] w-[57%] brightness-0 invert" />
-                  ) : <Database />}
+              <span className="relative inline-block">
+                <span className={styles.switchHint} aria-hidden="true">
+                  Tap to switch
+                  <svg viewBox="0 0 30 22" width="30" height="22" fill="none">
+                    <path d="M2 4C13 3 21 8 26 18M18 16L26 18L27 10" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </span>
-                <span className={styles.wordStack} aria-hidden="true">
-                  {databaseWords.map((word, index) => (
-                    <span key={word} data-active={index === databaseIndex}>
-                      {word}
-                    </span>
-                  ))}
-                </span>
-                <ChevronDown className={styles.chipHint} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  className={`${styles.wordChip} ${styles.databaseChip}`}
+                  onClick={() =>
+                    setDatabaseIndex((index) => (index + 1) % databaseWords.length)
+                  }
+                  aria-label={`${databaseWords[databaseIndex]} Swap database`}
+                >
+                  <span className={styles.chipIcon} aria-hidden="true">
+                    {databaseIcons[databaseIndex] ? (
+                      <Image src={databaseIcons[databaseIndex]!} alt="" width={24} height={24} className="absolute h-[57%] w-[57%] brightness-0 invert" />
+                    ) : <Database />}
+                  </span>
+                  <span className={styles.wordStack} aria-hidden="true">
+                    {databaseWords.map((word, index) => (
+                      <span key={word} data-active={index === databaseIndex}>
+                        {word}
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              </span>
             </span>
             <span className="mt-2 block">
               Get back to{" "}
@@ -110,7 +116,6 @@ export default function HomePage() {
                     </span>
                   ))}
                 </span>
-                <ChevronDown className={styles.chipHint} aria-hidden="true" />
               </button>
             </span>
           </h1>
