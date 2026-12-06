@@ -1,7 +1,9 @@
 package connection
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -27,6 +29,30 @@ func NewConnectionHandler(service *ConnectionService, backupService BackupServic
 	}
 }
 
+func (h *ConnectionHandler) ownedConnection(w http.ResponseWriter, r *http.Request, id string) *StoredConnection {
+	userID, err := common.GetUserIDFromContext(r.Context())
+	if err != nil {
+		response.SendError(w, http.StatusUnauthorized, err.Error())
+		return nil
+	}
+	conn, err := h.service.repo.GetOwnedConnection(id, userID)
+	if err != nil {
+		sendConnectionError(w, err)
+	}
+	return conn
+}
+
+func sendConnectionError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		response.SendError(w, http.StatusNotFound, "Connection not found.")
+	case errors.Is(err, errInvalidSelection):
+		response.SendError(w, http.StatusBadRequest, err.Error())
+	default:
+		response.SendError(w, http.StatusInternalServerError, err.Error())
+	}
+}
+
 func (h *ConnectionHandler) TestConnection(w http.ResponseWriter, r *http.Request) {
 	config, err := decodeConnectionRequest(r)
 	if err != nil {
@@ -34,7 +60,7 @@ func (h *ConnectionHandler) TestConnection(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	isConnected, err := h.service.TestConnection(config)
+	isConnected, err := h.service.testConnection(r.Context(), config)
 	if err != nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"isConnected": false,
@@ -62,7 +88,7 @@ func (h *ConnectionHandler) SaveConnection(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	storedConn, err := h.service.SaveConnection(config, userID)
+	storedConn, err := h.service.saveConnection(r.Context(), config, userID)
 	if err != nil {
 		response.SendError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -98,14 +124,8 @@ func (h *ConnectionHandler) GetConnection(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	connection, err := h.service.GetConnection(id)
-	if err != nil {
-		response.SendError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	userID, err := common.GetUserIDFromContext(r.Context())
-	if err != nil || connection.UserID != userID {
-		response.SendError(w, http.StatusNotFound, "Connection not found.")
+	connection := h.ownedConnection(w, r, id)
+	if connection == nil {
 		return
 	}
 
@@ -121,22 +141,14 @@ func (h *ConnectionHandler) UpdateConnection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	userID, err := common.GetUserIDFromContext(r.Context())
-	if err != nil {
-		response.SendError(w, http.StatusBadRequest, err.Error())
+	existingConn := h.ownedConnection(w, r, config.ID)
+	if existingConn == nil {
 		return
 	}
 
-	// Get existing connection to check if name changed
-	existingConn, err := h.service.GetConnection(config.ID)
+	storedConn, err := h.service.UpdateConnection(r.Context(), config, existingConn)
 	if err != nil {
-		response.SendError(w, http.StatusInternalServerError, "Failed to get existing connection")
-		return
-	}
-
-	storedConn, err := h.service.UpdateConnection(config, userID)
-	if err != nil {
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+		sendConnectionError(w, err)
 		return
 	}
 
@@ -161,6 +173,11 @@ func (h *ConnectionHandler) UpdateConnectionSettings(w http.ResponseWriter, r *h
 		return
 	}
 
+	conn := h.ownedConnection(w, r, id)
+	if conn == nil {
+		return
+	}
+
 	var req struct {
 		S3CleanupOnRetention *bool `json:"s3_cleanup_on_retention"`
 	}
@@ -170,9 +187,11 @@ func (h *ConnectionHandler) UpdateConnectionSettings(w http.ResponseWriter, r *h
 		return
 	}
 
-	if err := h.service.UpdateConnectionSettings(id, req.S3CleanupOnRetention); err != nil {
-		response.SendError(w, http.StatusInternalServerError, err.Error())
-		return
+	if req.S3CleanupOnRetention != nil {
+		if err := h.service.repo.UpdateSettings(conn, *req.S3CleanupOnRetention); err != nil {
+			sendConnectionError(w, err)
+			return
+		}
 	}
 
 	response.SendSuccess(w, "Connection settings updated successfully", nil)
@@ -187,6 +206,11 @@ func (h *ConnectionHandler) DeleteConnection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	conn := h.ownedConnection(w, r, id)
+	if conn == nil {
+		return
+	}
+
 	// Check if cleanup_s3 query parameter is provided
 	cleanupS3 := r.URL.Query().Get("cleanup_s3") == "true"
 
@@ -198,8 +222,8 @@ func (h *ConnectionHandler) DeleteConnection(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	if err := h.service.DeleteConnection(id); err != nil {
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+	if err := h.service.repo.DeleteOwned(id, conn.UserID); err != nil {
+		sendConnectionError(w, err)
 		return
 	}
 
@@ -215,7 +239,11 @@ func (h *ConnectionHandler) DiscoverDatabases(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	databases, err := h.service.DiscoverDatabases(id)
+	conn := h.ownedConnection(w, r, id)
+	if conn == nil {
+		return
+	}
+	databases, err := h.service.DiscoverDatabases(r.Context(), conn)
 	if err != nil {
 		response.SendError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -237,16 +265,21 @@ func (h *ConnectionHandler) UpdateSelectedDatabases(w http.ResponseWriter, r *ht
 		return
 	}
 
+	conn := h.ownedConnection(w, r, id)
+	if conn == nil {
+		return
+	}
+
 	var req struct {
 		Databases []string `json:"databases"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
 		response.SendError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := h.service.UpdateSelectedDatabases(id, req.Databases); err != nil {
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+	if err := h.service.UpdateSelectedDatabases(conn, req.Databases); err != nil {
+		sendConnectionError(w, err)
 		return
 	}
 

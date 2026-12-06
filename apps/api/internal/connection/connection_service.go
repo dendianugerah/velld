@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/dendianugerah/velld/internal/d1"
 	"github.com/dendianugerah/velld/internal/sqlite"
@@ -24,36 +23,45 @@ func NewConnectionService(repo *ConnectionRepository, manager *ConnectionManager
 }
 
 func (s *ConnectionService) TestConnection(config ConnectionConfig) (bool, error) {
+	return s.testConnection(context.Background(), config)
+}
+
+func (s *ConnectionService) testConnection(ctx context.Context, config ConnectionConfig) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	normalizeConnection(&config)
 	if config.Type == "d1" || config.Type == "sqlite" {
-		normalizeConnection(&config)
-		_, err := s.checkConnection(config)
+		_, err := s.checkConnection(ctx, config)
 		return err == nil, err
 	}
-	if err := s.manager.Connect(config); err != nil {
+	probe, err := s.manager.connect(ctx, config)
+	if err != nil {
 		return false, err
 	}
-	defer s.manager.Disconnect(config.ID)
+	defer probe.close()
 	return true, nil
 }
 
-func (s *ConnectionService) checkConnection(config ConnectionConfig) (int64, error) {
+func (s *ConnectionService) checkConnection(ctx context.Context, config ConnectionConfig) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
 	if config.Type == "d1" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
 		return d1.NewClient().DatabaseSize(ctx, d1.Credentials{
 			AccountID: config.D1AccountID, DatabaseID: config.D1DatabaseID, APIToken: config.D1APIToken,
 		})
 	}
 	if config.Type == "sqlite" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
 		return sqlite.ValidateFile(ctx, config.Database)
 	}
-	if err := s.manager.Connect(config); err != nil {
+	probe, err := s.manager.connect(ctx, config)
+	if err != nil {
 		return 0, err
 	}
-	defer s.manager.Disconnect(config.ID)
-	size, _ := s.manager.GetDatabaseSize(config.ID)
+	defer probe.close()
+	size, err := probe.databaseSize(ctx, config)
+	if err != nil {
+		return 0, fmt.Errorf("connected, but could not determine database size: %w", err)
+	}
 	return size, nil
 }
 
@@ -88,12 +96,13 @@ func normalizeConnection(config *ConnectionConfig) {
 }
 
 func (s *ConnectionService) SaveConnection(config ConnectionConfig, userID uuid.UUID) (*StoredConnection, error) {
-	if config.ID == "" {
-		config.ID = uuid.New().String()
-	}
+	return s.saveConnection(context.Background(), config, userID)
+}
 
+func (s *ConnectionService) saveConnection(ctx context.Context, config ConnectionConfig, userID uuid.UUID) (*StoredConnection, error) {
+	config.ID = uuid.New().String()
 	normalizeConnection(&config)
-	dbSize, err := s.checkConnection(config)
+	dbSize, err := s.checkConnection(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -134,20 +143,8 @@ func (s *ConnectionService) ListConnections(userID uuid.UUID) ([]ConnectionListI
 	return s.repo.ListByUserID(userID)
 }
 
-func (s *ConnectionService) GetConnection(id string) (*StoredConnection, error) {
-	return s.repo.GetConnection(id)
-}
-
-func (s *ConnectionService) UpdateConnection(config ConnectionConfig, userID uuid.UUID) (*StoredConnection, error) {
-	// Get existing connection to preserve fields that aren't being updated
-	existingConn, err := s.repo.GetConnection(config.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get existing connection: %w", err)
-	}
+func (s *ConnectionService) UpdateConnection(ctx context.Context, config ConnectionConfig, existingConn *StoredConnection) (*StoredConnection, error) {
 	if existingConn.Type == "d1" || config.Type == "d1" {
-		if existingConn.UserID != userID {
-			return nil, fmt.Errorf("connection not found")
-		}
 		if existingConn.Type != config.Type {
 			return nil, fmt.Errorf("cannot change the engine of a D1 connection")
 		}
@@ -156,15 +153,12 @@ func (s *ConnectionService) UpdateConnection(config ConnectionConfig, userID uui
 		}
 	}
 	if existingConn.Type == "sqlite" || config.Type == "sqlite" {
-		if existingConn.UserID != userID {
-			return nil, fmt.Errorf("connection not found")
-		}
 		if existingConn.Type != config.Type {
 			return nil, fmt.Errorf("cannot change the engine of a SQLite connection")
 		}
 	}
 	normalizeConnection(&config)
-	dbSize, err := s.checkConnection(config)
+	dbSize, err := s.checkConnection(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +183,7 @@ func (s *ConnectionService) UpdateConnection(config ConnectionConfig, userID uui
 		SSHUsername:          config.SSHUsername,
 		SSHPassword:          config.SSHPassword,
 		SSHPrivateKey:        config.SSHPrivateKey,
-		UserID:               userID,
+		UserID:               existingConn.UserID,
 		Status:               "connected",
 		DatabaseSize:         dbSize,
 		S3CleanupOnRetention: existingConn.S3CleanupOnRetention, // preserve existing value
@@ -207,30 +201,11 @@ func (s *ConnectionService) UpdateConnection(config ConnectionConfig, userID uui
 	return &storedConn, nil
 }
 
-// UpdateConnectionSettings updates connection settings without testing the connection
-func (s *ConnectionService) UpdateConnectionSettings(id string, s3CleanupOnRetention *bool) error {
-	existingConn, err := s.repo.GetConnection(id)
-	if err != nil {
-		return fmt.Errorf("failed to get connection: %w", err)
-	}
-
-	if s3CleanupOnRetention != nil {
-		existingConn.S3CleanupOnRetention = *s3CleanupOnRetention
-	}
-
-	return s.repo.Update(*existingConn)
-}
-
 func (s *ConnectionService) DeleteConnection(id string) error {
 	return s.repo.Delete(id)
 }
 
-func (s *ConnectionService) DiscoverDatabases(id string) ([]string, error) {
-	conn, err := s.repo.GetConnection(id)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
-	}
-
+func (s *ConnectionService) DiscoverDatabases(ctx context.Context, conn *StoredConnection) ([]string, error) {
 	if conn.Type == "d1" || conn.Type == "sqlite" {
 		return []string{}, nil
 	}
@@ -252,9 +227,14 @@ func (s *ConnectionService) DiscoverDatabases(id string) ([]string, error) {
 		SSHPrivateKey:   conn.SSHPrivateKey,
 	}
 
-	return s.manager.DiscoverDatabases(config)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	return s.manager.discoverDatabases(ctx, config)
 }
 
-func (s *ConnectionService) UpdateSelectedDatabases(id string, databases []string) error {
-	return s.repo.UpdateSelectedDatabases(id, databases)
+func (s *ConnectionService) UpdateSelectedDatabases(conn *StoredConnection, databases []string) error {
+	if err := validateSelectedDatabases(conn.Type, databases); err != nil {
+		return err
+	}
+	return s.repo.UpdateSelectedDatabases(conn, databases)
 }

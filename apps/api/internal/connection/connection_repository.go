@@ -2,6 +2,8 @@ package connection
 
 import (
 	"database/sql"
+	"encoding/json"
+	"strings"
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/google/uuid"
@@ -110,22 +112,35 @@ func (r *ConnectionRepository) Save(conn StoredConnection) error {
 }
 
 func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, error) {
+	return r.getConnection(id, nil)
+}
+
+func (r *ConnectionRepository) GetOwnedConnection(id string, userID uuid.UUID) (*StoredConnection, error) {
+	return r.getConnection(id, &userID)
+}
+
+func (r *ConnectionRepository) getConnection(id string, userID *uuid.UUID) (*StoredConnection, error) {
 	var conn StoredConnection
 	var encryptedUsername, encryptedPassword, encryptedD1Token string
 	var encryptedSSHPassword, encryptedSSHPrivateKey sql.NullString
-	var selectedDatabasesStr sql.NullString
+	var legacySelection, jsonSelection sql.NullString
 	var sslInt, sshEnabledInt, s3CleanupInt int
 
 	query := `SELECT 
 		id, name, type, host, port, username, password, database_name, ssl, 
 		database_size, created_at, updated_at, last_connected_at, user_id, status,
 		ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_password, ssh_private_key,
-		COALESCE(selected_databases, '') as selected_databases,
+		selected_databases, selected_databases_json,
 		COALESCE(s3_cleanup_on_retention, 1) as s3_cleanup_on_retention, mongo_auth_source,
 		d1_account_id, d1_database_id, d1_api_token
 	FROM connections WHERE id = $1`
 
-	err := r.db.QueryRow(query, id).Scan(
+	args := []any{id}
+	if userID != nil {
+		query += " AND user_id = $2"
+		args = append(args, *userID)
+	}
+	err := r.db.QueryRow(query, args...).Scan(
 		&conn.ID,
 		&conn.Name,
 		&conn.Type,
@@ -147,7 +162,8 @@ func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, erro
 		&conn.SSHUsername,
 		&encryptedSSHPassword,
 		&encryptedSSHPrivateKey,
-		&selectedDatabasesStr,
+		&legacySelection,
+		&jsonSelection,
 		&s3CleanupInt,
 		&conn.MongoAuthSource,
 		&conn.D1AccountID,
@@ -162,18 +178,15 @@ func (r *ConnectionRepository) GetConnection(id string) (*StoredConnection, erro
 	conn.SSHEnabled = sshEnabledInt != 0
 	conn.S3CleanupOnRetention = s3CleanupInt != 0
 
-	// Parse selected_databases from comma-separated string
-	if selectedDatabasesStr.Valid && selectedDatabasesStr.String != "" {
-		conn.SelectedDatabases = []string{}
-		for i := 0; i < len(selectedDatabasesStr.String); {
-			end := i
-			for end < len(selectedDatabasesStr.String) && selectedDatabasesStr.String[end] != ',' {
-				end++
+	if jsonSelection.Valid {
+		if err := json.Unmarshal([]byte(jsonSelection.String), &conn.SelectedDatabases); err != nil {
+			return nil, err
+		}
+	} else if legacySelection.Valid {
+		for _, name := range strings.Split(legacySelection.String, ",") {
+			if name != "" {
+				conn.SelectedDatabases = append(conn.SelectedDatabases, name)
 			}
-			if end > i {
-				conn.SelectedDatabases = append(conn.SelectedDatabases, selectedDatabasesStr.String[i:end])
-			}
-			i = end + 1
 		}
 	}
 
@@ -264,9 +277,9 @@ func (r *ConnectionRepository) Update(conn StoredConnection) error {
 			ssh_username = $12, ssh_password = $13, ssh_private_key = $14,
 			database_size = $15, s3_cleanup_on_retention = $16, mongo_auth_source = $17,
 			d1_account_id = $18, d1_database_id = $19, d1_api_token = $20, updated_at = CURRENT_TIMESTAMP
-		WHERE id = $21`
+		WHERE id = $21 AND user_id = $22`
 
-	_, err = r.db.Exec(
+	result, err := r.db.Exec(
 		query,
 		conn.Name,
 		conn.Type,
@@ -289,9 +302,10 @@ func (r *ConnectionRepository) Update(conn StoredConnection) error {
 		conn.D1DatabaseID,
 		d1Token,
 		conn.ID,
+		conn.UserID,
 	)
 
-	return err
+	return requireConnectionRow(result, err)
 }
 
 func (r *ConnectionRepository) encryptD1Token(token string) (string, error) {
@@ -405,19 +419,35 @@ func (r *ConnectionRepository) Delete(id string) error {
 	return err
 }
 
-func (r *ConnectionRepository) UpdateSelectedDatabases(id string, databases []string) error {
-	// Convert []string to comma-separated string for storage
-	var dbString string
-	if len(databases) > 0 {
-		for i, db := range databases {
-			if i > 0 {
-				dbString += ","
-			}
-			dbString += db
-		}
-	}
+func (r *ConnectionRepository) DeleteOwned(id string, userID uuid.UUID) error {
+	return requireConnectionRow(r.db.Exec("DELETE FROM connections WHERE id = $1 AND user_id = $2", id, userID))
+}
 
-	query := `UPDATE connections SET selected_databases = $1, updated_at = datetime('now') WHERE id = $2`
-	_, err := r.db.Exec(query, dbString, id)
+func (r *ConnectionRepository) UpdateSelectedDatabases(conn *StoredConnection, databases []string) error {
+	if databases == nil {
+		databases = []string{}
+	}
+	data, err := json.Marshal(databases)
+	if err != nil {
+		return err
+	}
+	query := `UPDATE connections SET selected_databases_json = $1, updated_at = datetime('now')
+		WHERE id = $2 AND user_id = $3 AND type = $4`
+	return requireConnectionRow(r.db.Exec(query, string(data), conn.ID, conn.UserID, conn.Type))
+}
+
+func (r *ConnectionRepository) UpdateSettings(conn *StoredConnection, cleanup bool) error {
+	query := `UPDATE connections SET s3_cleanup_on_retention = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND user_id = $3`
+	return requireConnectionRow(r.db.Exec(query, cleanup, conn.ID, conn.UserID))
+}
+
+func requireConnectionRow(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
 	return err
 }
