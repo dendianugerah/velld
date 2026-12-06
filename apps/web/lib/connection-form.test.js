@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectionFormValues, d1ConnectionPayload, parseConnectionUrl, sqliteConnectionPayload } from "./connection-form";
+import { connectionFormValues, connectionPayload, d1ConnectionPayload, parseConnectionUrl, sqliteConnectionPayload } from "./connection-form";
 
 describe("connection URL submission", () => {
   test("returns decoded PostgreSQL credentials and TLS preference for the current submission", () => {
@@ -36,4 +36,37 @@ test("SQLite submissions send only the file path without network or SSH fields",
   expect(payload).toEqual({
     name: "Local app", type: "sqlite", host: "/data/app.db", port: 0, username: "", password: "", database: "/data/app.db", ssl: false, ssh_enabled: false,
   });
+});
+
+test("editor URL submissions replace database fields but keep the SSH tunnel", () => {
+  const values = {
+    ...connectionFormValues(),
+    name: " Imported database ",
+    d1_api_token: "unused",
+    ssh_enabled: true,
+    ssh_host: "jump.internal",
+    ssh_username: "backup",
+    ssh_private_key: "test key",
+  };
+  const payload = connectionPayload(values, "key", "mysql://user:pass@db/app");
+  expect(payload).toMatchObject({
+    type: "mysql", name: "Imported database", host: "db", port: 3306,
+    database: "app", ssh_host: "jump.internal", ssh_port: 22, ssh_private_key: "test key",
+  });
+  expect(payload).not.toHaveProperty("d1_api_token");
+  expect(values.name).toBe(" Imported database ");
+  expect(() => connectionPayload(values, "password", "mysql://user:pass@db/app"))
+    .toThrow("Complete the SSH host, port, username, and authentication details.");
+  expect(() => connectionPayload(values, "key", ""))
+    .toThrow("Enter a URL like postgres://");
+});
+
+test("manual editor submissions keep engine-specific validation", () => {
+  const values = connectionFormValues();
+  expect(() => connectionPayload({ ...values, type: "d1" }, "password"))
+    .toThrow("Enter a connection name.");
+  expect(() => connectionPayload({ ...values, type: "sqlite", name: "Local" }, "password"))
+    .toThrow("Enter a connection name and file path.");
+  expect(() => connectionPayload({ ...values, name: "Backend", host: "db", port: NaN }, "password"))
+    .toThrow("Enter a name, host, and a port between 1 and 65535.");
 });

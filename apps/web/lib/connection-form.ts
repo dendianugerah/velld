@@ -54,3 +54,28 @@ export function parseConnectionUrl(value: string): Partial<ConnectionForm> {
 export function connectionError(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "Something went wrong. Please try again.";
 }
+
+export function connectionPayload(values: ConnectionForm, auth: "password" | "key", url?: string): ConnectionForm {
+  const data = { ...values, ...(url !== undefined && parseConnectionUrl(url)) };
+  data.name = data.name.trim();
+  if (data.type === "d1") {
+    if (!data.name) throw new Error("Enter a connection name.");
+    return d1ConnectionPayload(data);
+  }
+  if (data.type === "sqlite") {
+    if (!data.name || !data.database.trim()) throw new Error("Enter a connection name and file path.");
+    return sqliteConnectionPayload(data);
+  }
+  delete data.d1_account_id;
+  delete data.d1_database_id;
+  delete data.d1_api_token;
+  data.host = data.host.trim();
+  if (!data.name || !data.host || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535) {
+    throw new Error("Enter a name, host, and a port between 1 and 65535.");
+  }
+  if (data.ssh_enabled && (!data.ssh_host?.trim() || !data.ssh_username?.trim() || !data.ssh_port ||
+    !(auth === "key" ? data.ssh_private_key?.trim() : data.ssh_password))) {
+    throw new Error("Complete the SSH host, port, username, and authentication details.");
+  }
+  return data;
+}

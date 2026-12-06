@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@cloudflare/kumo/components/button";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
-import { FormField, FormInput } from "@/components/ui/form-field";
+import { FormField } from "@/components/ui/form-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   discoverDockerDatabases,
@@ -17,6 +17,9 @@ import {
 import { connectionError } from "@/lib/connection-form";
 import { typeLabels, type DatabaseType } from "@/types/base";
 import { ConnectionForm } from "./connection-form";
+import { ConnectionInput } from "./connection-input";
+
+const engines = { ...typeLabels, mysql: "MySQL / MariaDB" };
 
 const placeholders: Partial<Record<DatabaseType, string>> = {
   postgresql: "postgresql://user:password@host/database",
@@ -41,10 +44,12 @@ export function AddConnectionForm({
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
   const isSQLite = engine === "sqlite";
+  const usesPathOrUrl = isSQLite || method === "url";
+  const isDocker = !isSQLite && method === "docker";
   const discovery = useQuery({
     queryKey: ["docker-databases"],
     queryFn: discoverDockerDatabases,
-    enabled: method === "docker" && engine !== "d1" && !isSQLite,
+    enabled: isDocker && engine !== "d1",
     retry: false,
   });
   const containers =
@@ -52,23 +57,15 @@ export function AddConnectionForm({
   const container = containers.find((item) => item.id === containerId);
   const ready =
     !!name.trim() &&
-    (isSQLite
-      ? !!url.trim()
-      : method === "url"
-        ? !!url.trim()
-        : !!container && !!database.trim());
+    (usesPathOrUrl ? !!url.trim() : !!container && !!database.trim());
   const action = useMutation({
     mutationFn: async (save: boolean) => {
-      if (isSQLite) {
-        const input = { name: name.trim(), type: "sqlite" as const, connection_url: url.trim() };
-        if (save) return (await saveConnection(input)).id;
-        await testConnection(input);
-      } else if (method === "docker") {
+      if (isDocker) {
         const input = { name: name.trim(), database: database.trim() };
         if (save) return (await importDockerDatabase(containerId, input)).id;
         await testDockerDatabase(containerId, input);
       } else {
-        const input = { name: name.trim(), type: engine, connection_url: url };
+        const input = { name: name.trim(), type: engine, connection_url: isSQLite ? url.trim() : url };
         if (save) return (await saveConnection(input)).id;
         await testConnection(input);
       }
@@ -108,7 +105,7 @@ export function AddConnectionForm({
           className="w-full"
           value={engine}
           disabled={action.isPending}
-          items={{ ...typeLabels, mysql: "MySQL / MariaDB" }}
+          items={engines}
           onValueChange={(value) => {
             if (!value) return;
             changed();
@@ -118,7 +115,7 @@ export function AddConnectionForm({
             setDatabase("");
           }}
         >
-          {Object.entries({ ...typeLabels, mysql: "MySQL / MariaDB" }).map(
+          {Object.entries(engines).map(
             ([value, label]) => (
               <Select.Option key={value} value={value}>
                 {label}
@@ -161,7 +158,7 @@ export function AddConnectionForm({
         >
           <LayerCard className="rounded-lg p-5 shadow-none sm:p-6">
             <fieldset disabled={action.isPending} className="min-w-0 space-y-5">
-              {!isSQLite && method === "docker" && (
+              {isDocker && (
                 <FormField id="add-container" label="Docker container">
                   <div className="flex gap-2">
                     <Select
@@ -224,66 +221,44 @@ export function AddConnectionForm({
                   )}
                 </FormField>
               )}
-              <FormField id="add-name" label="Name">
-                <FormInput
-                  id="add-name"
-                  aria-label="Name"
+              <ConnectionInput
+                id="add-name"
+                label="Name"
+                required
+                autoComplete="off"
+                value={name}
+                onChange={(event) => {
+                  changed();
+                  setName(event.target.value);
+                }}
+              />
+              {usesPathOrUrl ? (
+                <ConnectionInput
+                  id={isSQLite ? "add-sqlite-path" : "add-url"}
+                  label={isSQLite ? "File path" : "Connection URL"}
+                  type={isSQLite ? undefined : "password"}
                   required
                   autoComplete="off"
-                  value={name}
+                  spellCheck={false}
+                  placeholder={isSQLite ? "/path/to/database.db" : placeholders[engine]}
+                  value={url}
                   onChange={(event) => {
                     changed();
-                    setName(event.target.value);
+                    setUrl(event.target.value);
                   }}
                 />
-              </FormField>
-              {isSQLite ? (
-                <FormField id="add-sqlite-path" label="File path">
-                  <FormInput
-                    id="add-sqlite-path"
-                    aria-label="File path"
-                    required
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="/path/to/database.db"
-                    value={url}
-                    onChange={(event) => {
-                      changed();
-                      setUrl(event.target.value);
-                    }}
-                  />
-                </FormField>
-              ) : method === "url" ? (
-                <FormField id="add-url" label="Connection URL">
-                  <FormInput
-                    id="add-url"
-                    aria-label="Connection URL"
-                    type="password"
-                    required
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={placeholders[engine]}
-                    value={url}
-                    onChange={(event) => {
-                      changed();
-                      setUrl(event.target.value);
-                    }}
-                  />
-                </FormField>
               ) : (
                 container && (
-                  <FormField id="add-database" label="Database">
-                    <FormInput
-                      id="add-database"
-                      aria-label="Database"
-                      value={database}
-                      required
-                      onChange={(event) => {
-                        changed();
-                        setDatabase(event.target.value);
-                      }}
-                    />
-                  </FormField>
+                  <ConnectionInput
+                    id="add-database"
+                    label="Database"
+                    value={database}
+                    required
+                    onChange={(event) => {
+                      changed();
+                      setDatabase(event.target.value);
+                    }}
+                  />
                 )
               )}
             </fieldset>

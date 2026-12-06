@@ -14,6 +14,11 @@ export function ConnectionEditor({ id }: { id?: string }) {
   const router = useRouter();
   const { data, isLoading, error, refetch } = useConnection(id ?? null);
   const back = id ? `/connections/${id}` : "/connections";
+  const callbacks = {
+    onSuccess: (connectionId: string) =>
+      router.push(`/connections/${connectionId}`),
+    onCancel: () => router.push(back),
+  };
   return (
     <>
       <Link
@@ -38,21 +43,9 @@ export function ConnectionEditor({ id }: { id?: string }) {
             </Button>
           </div>
         ) : id ? (
-          <ConnectionForm
-            key={id}
-            connection={data}
-            onSuccess={(connectionId) =>
-              router.push(`/connections/${connectionId}`)
-            }
-            onCancel={() => router.push(back)}
-          />
+          <ConnectionForm key={id} connection={data} {...callbacks} />
         ) : (
-          <AddConnectionForm
-            onSuccess={(connectionId) =>
-              router.push(`/connections/${connectionId}`)
-            }
-            onCancel={() => router.push(back)}
-          />
+          <AddConnectionForm {...callbacks} />
         )}
       </div>
     </>

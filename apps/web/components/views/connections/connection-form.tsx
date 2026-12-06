@@ -1,15 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ChangeEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { ChevronDown, Link2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  FormInput as Input,
-  FormField as Field,
-} from "@/components/ui/form-field";
+import { FormField as Field } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -23,12 +20,15 @@ import {
   connectionError,
   connectionFormValues,
   connectionPorts,
-  d1ConnectionPayload,
-  parseConnectionUrl,
-  sqliteConnectionPayload,
+  connectionPayload,
 } from "@/lib/connection-form";
 import { typeLabels, type DatabaseType } from "@/types/base";
 import type { Connection, ConnectionForm as Values } from "@/types/connection";
+import { ConnectionInput } from "./connection-input";
+
+type TextKey = {
+  [K in keyof Values]-?: string extends Values[K] ? K : never;
+}[keyof Values];
 
 export function ConnectionForm({
   connection,
@@ -51,16 +51,16 @@ export function ConnectionForm({
   const [editMethod, setEditMethod] = useState<"manual" | "url">("manual");
   const isD1 = values.type === "d1";
   const isSQLite = values.type === "sqlite";
+  const isMongo = values.type === "mongodb";
   const method = isD1 || isSQLite ? "manual" : editMethod;
-  const engines = Object.entries(typeLabels).filter(([type]) =>
-    initialType
-      ? type === initialType
-      : !connection ||
-        (connection.type === "d1"
-          ? type === "d1"
-          : connection.type === "sqlite"
-            ? type === "sqlite"
-            : type !== "d1" && type !== "sqlite"),
+  const fixedEngine =
+    connection?.type === "d1" || connection?.type === "sqlite";
+  const engines = Object.entries(typeLabels).filter(
+    ([type]) =>
+      !connection ||
+      (fixedEngine
+        ? type === connection.type
+        : type !== "d1" && type !== "sqlite"),
   );
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
@@ -71,6 +71,20 @@ export function ConnectionForm({
   const { toast } = useToast();
   const set = <K extends keyof Values>(key: K, value: Values[K]) =>
     setValues((previous) => ({ ...previous, [key]: value }));
+  const text = (key: TextKey) => ({
+    value: values[key] ?? "",
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      set(key, event.target.value),
+  });
+  const port = (key: "port" | "ssh_port") => ({
+    type: "number",
+    min: 1,
+    max: 65535,
+    required: true,
+    value: values[key] || "",
+    onChange: (event: ChangeEvent<HTMLInputElement>) =>
+      set(key, event.target.valueAsNumber),
+  });
   const save = useMutation({
     mutationFn: async (data: Values) => {
       if (data.type !== "d1") await testConnection(data);
@@ -95,59 +109,13 @@ export function ConnectionForm({
   function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
-    let data = { ...values };
-    if (method === "url") {
-      try {
-        data = { ...data, ...parseConnectionUrl(url) };
-      } catch (err) {
-        setError(connectionError(err));
-        return;
-      }
-    }
-    data.name = data.name.trim();
-    if (data.type === "d1") {
-      if (!data.name) {
-        setError("Enter a connection name.");
-        return;
-      }
-      save.mutate(d1ConnectionPayload(data));
-      return;
-    }
-    if (data.type === "sqlite") {
-      if (!data.name || !data.database.trim()) {
-        setError("Enter a connection name and file path.");
-        return;
-      }
-      save.mutate(sqliteConnectionPayload(data));
-      return;
-    }
-    delete data.d1_account_id;
-    delete data.d1_database_id;
-    delete data.d1_api_token;
-    data.host = data.host.trim();
-    if (
-      !data.name ||
-      !data.host ||
-      !Number.isInteger(data.port) ||
-      data.port < 1 ||
-      data.port > 65535
-    ) {
-      setError("Enter a name, host, and a port between 1 and 65535.");
-      return;
-    }
-    if (
-      data.ssh_enabled &&
-      (!data.ssh_host?.trim() ||
-        !data.ssh_username?.trim() ||
-        !data.ssh_port ||
-        !(auth === "key" ? data.ssh_private_key?.trim() : data.ssh_password))
-    ) {
-      setError(
-        "Complete the SSH host, port, username, and authentication details.",
+    try {
+      save.mutate(
+        connectionPayload(values, auth, method === "url" ? url : undefined),
       );
-      return;
+    } catch (err) {
+      setError(connectionError(err));
     }
-    save.mutate(data);
   }
 
   return (
@@ -157,17 +125,14 @@ export function ConnectionForm({
         className="min-w-0 space-y-5 disabled:opacity-70"
       >
         <div className="max-w-lg">
-          <Field id="connection-name" label="Name">
-            <Input
-              id="connection-name"
-              aria-label="Name"
-              required
-              autoComplete="off"
-              placeholder="e.g. Production database"
-              value={values.name}
-              onChange={(event) => set("name", event.target.value)}
-            />
-          </Field>
+          <ConnectionInput
+            id="connection-name"
+            label="Name"
+            required
+            autoComplete="off"
+            placeholder="e.g. Production database"
+            {...text("name")}
+          />
         </div>
         <LayerCard className="rounded-lg p-5 shadow-none sm:p-6">
           <section aria-label="Connection details" className="space-y-5">
@@ -186,19 +151,17 @@ export function ConnectionForm({
               />
             )}
             {method === "url" ? (
-              <Field id="connection-url" label="Connection URL">
-                <Input
-                  id="connection-url"
-                  aria-label="Connection URL"
-                  type="password"
-                  required
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="postgres://user:password@host:5432/database"
-                  value={url}
-                  onChange={(event) => setUrl(event.target.value)}
-                />
-              </Field>
+              <ConnectionInput
+                id="connection-url"
+                label="Connection URL"
+                type="password"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="postgres://user:password@host:5432/database"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+              />
             ) : (
               <>
                 {!initialType && (
@@ -228,160 +191,96 @@ export function ConnectionForm({
                   </Field>
                 )}
                 {isSQLite ? (
-                  <Field id="sqlite-path" label="File path">
-                    <Input
-                      id="sqlite-path"
-                      aria-label="File path"
+                  <ConnectionInput
+                    id="sqlite-path"
+                    label="File path"
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="/path/to/database.db"
+                    {...text("database")}
+                  />
+                ) : isD1 ? (
+                  <>
+                    <ConnectionInput
+                      id="d1-account-id"
+                      label="Cloudflare account ID"
                       required
                       autoComplete="off"
                       spellCheck={false}
-                      placeholder="/path/to/database.db"
-                      value={values.database}
-                      onChange={(event) => set("database", event.target.value)}
+                      {...text("d1_account_id")}
                     />
-                  </Field>
-                ) : isD1 ? (
-                  <>
-                    <Field id="d1-account-id" label="Cloudflare account ID">
-                      <Input
-                        id="d1-account-id"
-                        aria-label="Cloudflare account ID"
-                        required
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={values.d1_account_id ?? ""}
-                        onChange={(event) =>
-                          set("d1_account_id", event.target.value)
-                        }
-                      />
-                    </Field>
-                    <Field id="d1-database-id" label="D1 database ID">
-                      <Input
-                        id="d1-database-id"
-                        aria-label="D1 database ID"
-                        required
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={values.d1_database_id ?? ""}
-                        onChange={(event) =>
-                          set("d1_database_id", event.target.value)
-                        }
-                      />
-                    </Field>
-                    <Field
+                    <ConnectionInput
+                      id="d1-database-id"
+                      label="D1 database ID"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      {...text("d1_database_id")}
+                    />
+                    <ConnectionInput
                       id="d1-api-token"
                       label={
                         connection ? "New API token (optional)" : "API token"
                       }
-                    >
-                      <Input
-                        id="d1-api-token"
-                        aria-label={
-                          connection ? "New API token (optional)" : "API token"
-                        }
-                        type="password"
-                        required={!connection}
-                        autoComplete="new-password"
-                        value={values.d1_api_token ?? ""}
-                        onChange={(event) =>
-                          set("d1_api_token", event.target.value)
-                        }
-                      />
-                    </Field>
+                      type="password"
+                      required={!connection}
+                      autoComplete="new-password"
+                      {...text("d1_api_token")}
+                    />
                   </>
                 ) : (
                   <>
                     <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_140px]">
-                      <Field id="connection-host" label="Host">
-                        <Input
-                          id="connection-host"
-                          aria-label="Host"
-                          required
-                          autoComplete="off"
-                          placeholder="db.example.com"
-                          value={values.host}
-                          onChange={(event) => set("host", event.target.value)}
-                        />
-                      </Field>
-                      <Field id="connection-port" label="Port">
-                        <Input
-                          id="connection-port"
-                          aria-label="Port"
-                          type="number"
-                          min={1}
-                          max={65535}
-                          required
-                          value={values.port || ""}
-                          onChange={(event) =>
-                            set("port", event.target.valueAsNumber)
-                          }
-                        />
-                      </Field>
+                      <ConnectionInput
+                        id="connection-host"
+                        label="Host"
+                        required
+                        autoComplete="off"
+                        placeholder="db.example.com"
+                        {...text("host")}
+                      />
+                      <ConnectionInput
+                        id="connection-port"
+                        label="Port"
+                        {...port("port")}
+                      />
                     </div>
                     <div className="grid gap-5 sm:grid-cols-2">
-                      <Field
+                      <ConnectionInput
                         id="connection-username"
-                        label={`Username${values.type === "mongodb" ? " (optional)" : ""}`}
-                      >
-                        <Input
-                          id="connection-username"
-                          aria-label={`Username${values.type === "mongodb" ? " (optional)" : ""}`}
-                          required={values.type !== "mongodb"}
-                          autoComplete="off"
-                          value={values.username}
-                          onChange={(event) =>
-                            set("username", event.target.value)
-                          }
-                        />
-                      </Field>
-                      <Field
-                        id="connection-password"
-                        label={`Password${values.type === "mongodb" ? " (optional)" : ""}`}
-                      >
-                        <Input
-                          id="connection-password"
-                          aria-label={`Password${values.type === "mongodb" ? " (optional)" : ""}`}
-                          type="password"
-                          autoComplete="new-password"
-                          value={values.password}
-                          onChange={(event) =>
-                            set("password", event.target.value)
-                          }
-                        />
-                      </Field>
-                    </div>
-                    <Field id="connection-database" label="Database (optional)">
-                      <Input
-                        id="connection-database"
-                        aria-label="Database (optional)"
-                        placeholder={
-                          values.type === "postgresql"
-                            ? "postgres"
-                            : values.type === "mongodb"
-                              ? "admin"
-                              : "Leave empty to discover databases"
-                        }
-                        value={values.database}
-                        onChange={(event) =>
-                          set("database", event.target.value)
-                        }
+                        label={isMongo ? "Username (optional)" : "Username"}
+                        required={!isMongo}
+                        autoComplete="off"
+                        {...text("username")}
                       />
-                    </Field>
-                    {values.type === "mongodb" && (
-                      <Field
+                      <ConnectionInput
+                        id="connection-password"
+                        label={isMongo ? "Password (optional)" : "Password"}
+                        type="password"
+                        autoComplete="new-password"
+                        {...text("password")}
+                      />
+                    </div>
+                    <ConnectionInput
+                      id="connection-database"
+                      label="Database (optional)"
+                      placeholder={
+                        values.type === "postgresql"
+                          ? "postgres"
+                          : isMongo
+                            ? "admin"
+                            : "Leave empty to discover databases"
+                      }
+                      {...text("database")}
+                    />
+                    {isMongo && (
+                      <ConnectionInput
                         id="mongo-auth-source"
                         label="Authentication database (optional)"
-                      >
-                        <Input
-                          id="mongo-auth-source"
-                          aria-label="Authentication database (optional)"
-                          placeholder="admin"
-                          value={values.mongo_auth_source}
-                          onChange={(event) =>
-                            set("mongo_auth_source", event.target.value)
-                          }
-                        />
-                      </Field>
+                        placeholder="admin"
+                        {...text("mongo_auth_source")}
+                      />
                     )}
                     <div className="flex items-center justify-between gap-5 border-t pt-5">
                       <Label htmlFor="connection-ssl">Use TLS</Label>
@@ -397,7 +296,7 @@ export function ConnectionForm({
               </>
             )}
           </section>
-          {!isSQLite && (!isD1 || method === "url") && (
+          {!isSQLite && !isD1 && (
             <details
               className="group mt-6 rounded-lg border"
               open={values.ssh_enabled || undefined}
@@ -427,44 +326,25 @@ export function ConnectionForm({
                 {values.ssh_enabled && (
                   <>
                     <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_140px]">
-                      <Field id="ssh-host" label="SSH host">
-                        <Input
-                          id="ssh-host"
-                          aria-label="SSH host"
-                          required
-                          value={values.ssh_host}
-                          onChange={(event) =>
-                            set("ssh_host", event.target.value)
-                          }
-                        />
-                      </Field>
-                      <Field id="ssh-port" label="SSH port">
-                        <Input
-                          id="ssh-port"
-                          aria-label="SSH port"
-                          type="number"
-                          min={1}
-                          max={65535}
-                          required
-                          value={values.ssh_port || ""}
-                          onChange={(event) =>
-                            set("ssh_port", event.target.valueAsNumber)
-                          }
-                        />
-                      </Field>
-                    </div>
-                    <Field id="ssh-user" label="SSH username">
-                      <Input
-                        id="ssh-user"
-                        aria-label="SSH username"
+                      <ConnectionInput
+                        id="ssh-host"
+                        label="SSH host"
                         required
-                        autoComplete="off"
-                        value={values.ssh_username}
-                        onChange={(event) =>
-                          set("ssh_username", event.target.value)
-                        }
+                        {...text("ssh_host")}
                       />
-                    </Field>
+                      <ConnectionInput
+                        id="ssh-port"
+                        label="SSH port"
+                        {...port("ssh_port")}
+                      />
+                    </div>
+                    <ConnectionInput
+                      id="ssh-user"
+                      label="SSH username"
+                      required
+                      autoComplete="off"
+                      {...text("ssh_username")}
+                    />
                     <Field id="ssh-auth" label="Authentication">
                       <Select
                         id="ssh-auth"
@@ -491,19 +371,14 @@ export function ConnectionForm({
                       </Select>
                     </Field>
                     {auth === "password" ? (
-                      <Field id="ssh-password" label="SSH password">
-                        <Input
-                          id="ssh-password"
-                          aria-label="SSH password"
-                          required
-                          type="password"
-                          autoComplete="new-password"
-                          value={values.ssh_password}
-                          onChange={(event) =>
-                            set("ssh_password", event.target.value)
-                          }
-                        />
-                      </Field>
+                      <ConnectionInput
+                        id="ssh-password"
+                        label="SSH password"
+                        required
+                        type="password"
+                        autoComplete="new-password"
+                        {...text("ssh_password")}
+                      />
                     ) : (
                       <Field id="ssh-key" label="SSH private key">
                         <textarea
@@ -511,10 +386,7 @@ export function ConnectionForm({
                           required
                           rows={6}
                           spellCheck={false}
-                          value={values.ssh_private_key}
-                          onChange={(event) =>
-                            set("ssh_private_key", event.target.value)
-                          }
+                          {...text("ssh_private_key")}
                           className="w-full rounded-lg border border-input bg-card p-3 font-mono text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                         />
                       </Field>
