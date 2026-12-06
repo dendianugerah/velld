@@ -35,7 +35,7 @@ Edit `.env` before starting:
 | `ADMIN_USERNAME_CREDENTIAL`, `ADMIN_PASSWORD_CREDENTIAL` | Set both to create a login on first startup. Changing the variables does not reset an existing user's password. |
 | `NEXT_PUBLIC_API_URL` | The URL reachable **from your browser**, not the Compose service name. Use `http://localhost:8080` on the same machine or your HTTPS API URL for remote access. |
 | `VELLD_BIND_ADDRESS` | Compose bind address. Defaults to `127.0.0.1`. Binding to `0.0.0.0` exposes the web and API ports on all IPv4 interfaces. |
-| `VELLD_VERSION` | Image tag for prebuilt Compose. Defaults to `latest`. |
+| `VELLD_VERSION` | Tag for both prebuilt images. Defaults to `latest`; set a published tag to pin both images. Does not affect source builds. |
 | `DB_PATH` | Optional SQLite path. Defaults to `/app/data/velld.db` in Compose; keep it in a persistent mount. |
 | `RESTORE_CHECK_ENABLED` | Set to `false` to disable automatic restore checks. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Optional SMTP settings. Environment values override the corresponding UI settings. Velld uses the SMTP username as the sender. |
@@ -45,7 +45,7 @@ Edit `.env` before starting:
 
 Put the generated values in `.env`, not the shell command that produced them. Don't commit the file.
 
-Keep the loopback default for local-only access. For older Compose files that publish on all interfaces, use `"127.0.0.1:8080:8080"` for the API and `"127.0.0.1:3000:3000"` for the web app. Use HTTPS for remote access.
+Keep the loopback default for local-only access. For older Compose files that publish on all interfaces, use `"127.0.0.1:8080:8080"` for the API and `"127.0.0.1:3000:3000"` for the web app.
 
 ### A. Run the published images (main)
 
@@ -74,6 +74,11 @@ Use this path for changes that haven't shipped on `main`, such as Docker discove
 
 Both Compose files persist SQLite in `api_data` and backup files in `backup_data`. [Back up the instance](#back-up-and-restore-a-velld-instance) before updating. Never use `docker compose down -v` on an installation you want to keep.
 
+## Remote access
+
+1. Prefer an HTTPS reverse proxy on the Docker host and keep `VELLD_BIND_ADDRESS` at its default. If a proxy on another host needs direct access, set `VELLD_BIND_ADDRESS` in `.env` to the Docker host's LAN IP and restrict inbound access to trusted hosts with a firewall. Use `0.0.0.0` only if you intend to publish both ports on **all** IPv4 interfaces.
+2. Set `NEXT_PUBLIC_API_URL` in `.env` to the HTTPS API URL your browser will use. Repeat the same Compose `up -d` command you used to install Velld, including any overlays.
+
 ## Enable Docker features
 
 ### C. Enable Docker discovery (optional)
@@ -82,7 +87,9 @@ Discovery lists supported database containers so you can add them without typing
 
 The socket gives Velld control of the Docker daemon even though the mount is read-only. Skip this step if you add connections manually and don't need Docker-based restore features.
 
-1. Start your container runtime. Set `VELLD_DOCKER_GID` in `.env` to the Docker socket's numeric group ID. On Linux, run `stat -c '%g' /var/run/docker.sock`; on macOS, run `stat -f '%g' /var/run/docker.sock`. If you set `VELLD_DOCKER_SOCKET`, check that path instead. From the Velld folder, run the command that matches your install:
+1. Start your container runtime and find the socket's numeric group ID. On Linux, run `stat -c '%g' /var/run/docker.sock`; on macOS, run `stat -f '%g' /var/run/docker.sock`. If you use a custom `VELLD_DOCKER_SOCKET`, check that path instead.
+2. Add `VELLD_DOCKER_GID` to `.env` and set it to the number printed by `stat` so the non-root API user can access the socket.
+3. From the Velld folder, run the command that matches your install:
 
    **A. Published images, if your version includes discovery**
 
@@ -100,7 +107,7 @@ The socket gives Velld control of the Docker daemon even though the mount is rea
 
    Use the same `-f` flags for later Compose commands. If the **Docker** tab is missing from the published version, use B; the extra file doesn't update the app.
 
-2. As the Velld admin, open **Connections → Add connection → Docker**. Select **Scan again** if you started a database container after opening the tab.
+4. As the Velld admin, open **Connections → Add connection → Docker**. Select **Scan again** if you started a database container after opening the tab.
 
 **Only if Compose can't mount `/var/run/docker.sock`:** Set `VELLD_DOCKER_SOCKET` in `.env` to the absolute path the container runtime can mount, then retry step 1. OrbStack, Docker Desktop, and Colima users should try the default first; their Mac client socket path isn't necessarily the bind-mount path inside the VM. For rootless Podman on Linux, start `systemctl --user start podman.socket` if needed and use the expanded path printed by `echo "$XDG_RUNTIME_DIR/podman/podman.sock"`.
 
