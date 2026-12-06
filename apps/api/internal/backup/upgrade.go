@@ -180,18 +180,13 @@ func (s *BackupService) upgradeConnectionWithTimeout(
 	ctx, cancel := context.WithTimeout(ctx, upgradeTimeout)
 	defer cancel()
 
-	select {
-	case s.restoreChecks.slot <- struct{}{}:
-		defer func() { <-s.restoreChecks.slot }()
-	case <-ctx.Done():
+	if !s.restoreChecks.acquireSlot(ctx) {
 		return nil, errors.New("timed out waiting for another Docker operation to finish")
 	}
+	defer func() { <-s.restoreChecks.slot }()
 
 	docker := s.restoreChecks.docker
-	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-	err = docker.ping(pingCtx)
-	pingCancel()
-	if err != nil {
+	if err := s.restoreChecks.pingDocker(ctx); err != nil {
 		return nil, errors.New("Docker is not reachable from the API; mount /var/run/docker.sock to run safe upgrades")
 	}
 
@@ -215,18 +210,11 @@ func (s *BackupService) upgradeConnectionWithTimeout(
 	}
 	snapshot := snapshots[0]
 
-	snapshotFile, isTemp, err := s.ensureBackupFileAvailable(ctx, snapshot, userID)
+	snapshotFile, dump, cleanup, err := s.loadRestoreDump(ctx, snapshot, userID, conn.Type, "snapshot file")
 	if err != nil {
-		return nil, fmt.Errorf("snapshot file is unavailable: %w", err)
+		return nil, err
 	}
-	if isTemp {
-		defer removeTemporaryArtifact(snapshotFile)
-	}
-
-	dump, err := inspectDump(conn.Type, snapshotFile)
-	if err != nil {
-		return nil, fmt.Errorf("snapshot file is unreadable: %w", err)
-	}
+	defer cleanup()
 
 	// Step 2: Pull target image before stopping the live container so pull failures cause zero downtime.
 	origImage, _ := docker.inspectImage(ctx, orig.Image)
@@ -391,50 +379,25 @@ func waitForUpgradedDatabase(
 	origEnv []string,
 ) error {
 	pingConn := serverPingConnection(conn, origEnv)
-	pingOnce := func() error {
-		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if conn.Type == "mongodb" {
-			client, err := openMongoTarget(attemptCtx, &pingConn)
-			if err != nil {
-				return err
-			}
-			defer client.Disconnect(context.Background())
-			return client.Ping(attemptCtx, nil)
-		}
-		db, err := openSQLTarget(&pingConn)
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		return db.PingContext(attemptCtx)
-	}
-
-	var lastErr error
 	for {
 		details, inspErr := docker.inspectContainer(ctx, containerID)
 		if inspErr == nil && !details.State.Running {
+			exited := fmt.Sprintf("container exited unexpectedly (status=%s, exit_code=%d)", details.State.Status, details.State.ExitCode)
 			logs := docker.containerLogsTail(context.Background(), containerID, 15)
 			if logs != "" {
-				return fmt.Errorf("container exited unexpectedly (status=%s, exit_code=%d): %s",
-					details.State.Status, details.State.ExitCode, logs)
+				exited += ": " + logs
 			}
-			return fmt.Errorf("container exited unexpectedly (status=%s, exit_code=%d)",
-				details.State.Status, details.State.ExitCode)
+			return errors.New(exited)
 		}
 
-		if err := pingOnce(); err == nil {
+		err := pingRestoreDatabase(ctx, &pingConn)
+		if err == nil {
 			return nil
-		} else {
-			lastErr = err
 		}
 
 		select {
 		case <-ctx.Done():
-			if lastErr != nil {
-				return fmt.Errorf("container did not become ready before timeout: %w", lastErr)
-			}
-			return fmt.Errorf("container did not become ready before timeout: %w", ctx.Err())
+			return fmt.Errorf("container did not become ready before timeout: %w", err)
 		case <-time.After(upgradeReadyPollInterval):
 		}
 	}
@@ -501,15 +464,9 @@ func inspectSQLHealth(ctx context.Context, conn *connection.StoredConnection) (d
 		if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&b.version); err != nil {
 			return databaseBaseline{}, fmt.Errorf("query PostgreSQL version: %w", err)
 		}
-		const userTables = `FROM information_schema.tables WHERE table_type = 'BASE TABLE'
-			AND table_schema NOT IN ('pg_catalog', 'information_schema')`
-		if err := db.QueryRowContext(ctx, "SELECT count(*) "+userTables).Scan(&b.objects); err != nil {
-			return databaseBaseline{}, fmt.Errorf("count tables: %w", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(
-			format('SELECT count(*) AS c FROM ONLY %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint), 0) `+
-			userTables).Scan(&b.records); err != nil {
-			return databaseBaseline{}, fmt.Errorf("count rows: %w", err)
+		b.objects, b.records, err = countPostgresData(ctx, db, "")
+		if err != nil {
+			return databaseBaseline{}, err
 		}
 		return b, nil
 	}
@@ -569,21 +526,9 @@ func inspectMongoHealth(ctx context.Context, conn *connection.StoredConnection) 
 		b.version = buildInfo.Version
 	}
 
-	db := client.Database(conn.DatabaseName)
-	names, err := db.ListCollectionNames(ctx, bson.D{{Key: "type", Value: "collection"}})
+	b.objects, b.records, err = countMongoData(ctx, client.Database(conn.DatabaseName), "")
 	if err != nil {
-		return databaseBaseline{}, fmt.Errorf("list collections: %w", err)
-	}
-	for _, name := range names {
-		if strings.HasPrefix(name, "system.") {
-			continue
-		}
-		count, err := db.Collection(name).CountDocuments(ctx, bson.D{})
-		if err != nil {
-			return databaseBaseline{}, fmt.Errorf("count documents in %s: %w", name, err)
-		}
-		b.objects++
-		b.records += count
+		return databaseBaseline{}, err
 	}
 	return b, nil
 }

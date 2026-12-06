@@ -165,35 +165,23 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 	report.Status = VerificationFailed
 	ctx, cancel := context.WithTimeout(context.Background(), restoreCheckTimeout)
 	defer cancel()
-	select {
-	case s.restoreChecks.slot <- struct{}{}:
-		defer func() { <-s.restoreChecks.slot }()
-	case <-ctx.Done():
+	if !s.restoreChecks.acquireSlot(ctx) {
 		report.Message = "Timed out waiting for an available restore check slot."
 		return
 	}
+	defer func() { <-s.restoreChecks.slot }()
 
 	docker := s.restoreChecks.docker
-	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-	err := docker.ping(pingCtx)
-	pingCancel()
-	if err != nil {
+	if err := s.restoreChecks.pingDocker(ctx); err != nil {
 		report.Message = fmt.Sprintf("Docker is not reachable from the API; check the Docker socket mount: %v", err)
 		return
 	}
-	file, temporary, err := s.ensureBackupFileAvailable(ctx, backup, userID)
+	file, dump, cleanup, err := s.loadRestoreDump(ctx, backup, userID, "postgresql", "Backup file")
 	if err != nil {
-		report.Message = fmt.Sprintf("Backup file is unavailable: %v", err)
+		report.Message = err.Error()
 		return
 	}
-	if temporary {
-		defer removeTemporaryArtifact(file)
-	}
-	dump, err := inspectDump("postgresql", file)
-	if err != nil {
-		report.Message = fmt.Sprintf("Backup file is unreadable: %v", err)
-		return
-	}
+	defer cleanup()
 	report.SourceVersion = dump.serverVersion
 	if dump.serverVersion == "" {
 		report.Message = "The PostgreSQL dump is missing its source version header."
@@ -206,14 +194,13 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		return
 	}
 	dbName := backupDatabaseName(backup, &connection.StoredConnection{DatabaseName: "postgres"})
-	container, err := docker.startConfigured(ctx, target.image, target.port, target.env, false, containerPurpose{
+	container, err := target.start(ctx, docker, false, containerPurpose{
 		service:   "upgrade-check",
 		prefix:    "velld-upgrade-check",
 		dbName:    dbName,
-		engine:    "postgresql",
 		label:     pg18Label,
 		installID: s.installID(),
-	}, nil)
+	})
 	if err != nil {
 		report.Message = fmt.Sprintf("Could not start %s: %v", target.image, err)
 		return
@@ -225,7 +212,6 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		return
 	}
 	report.TargetImageID = inspection.Image
-	target.conn.Host, target.conn.Port = container.host, container.port
 	if err := prepareRestoreTarget(ctx, &target, dump); err != nil {
 		report.Message = err.Error()
 		if strings.Contains(report.Message, "create role ") {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/dendianugerah/velld/internal/connection"
 	"github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"github.com/lib/pq"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -150,44 +151,65 @@ func (s *BackupService) runRestoreCheck(backup *Backup, conn *connection.StoredC
 	if _, ok := restoreTools[conn.Type]; !ok {
 		return VerificationSkipped, fmt.Sprintf("Restore checks are not supported for %s", conn.Type)
 	}
-	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-	err := s.restoreChecks.docker.ping(pingCtx)
-	pingCancel()
-	if err != nil {
+	if err := s.restoreChecks.pingDocker(ctx); err != nil {
 		return VerificationSkipped, "Docker is not reachable from the API; mount /var/run/docker.sock to enable restore checks"
 	}
 
-	filePath, isTemp, err := s.ensureBackupFileAvailable(ctx, backup, conn.UserID)
+	filePath, dump, cleanup, err := s.loadRestoreDump(ctx, backup, conn.UserID, conn.Type, "Backup file")
 	if err != nil {
-		return VerificationFailed, fmt.Sprintf("Backup file is unavailable: %v", err)
+		return VerificationFailed, err.Error()
 	}
-	if isTemp {
-		defer removeTemporaryArtifact(filePath)
-	}
-
-	dump, err := inspectDump(conn.Type, filePath)
-	if err != nil {
-		return VerificationFailed, fmt.Sprintf("Backup file is unreadable: %v", err)
-	}
+	defer cleanup()
 
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(backup, conn))
-	container, err := s.restoreChecks.docker.start(ctx, target.image, target.port, target.env, false, containerPurpose{
+	container, err := target.start(ctx, s.restoreChecks.docker, false, containerPurpose{
 		service:   "restore-check",
 		prefix:    "velld-restore-check",
 		dbName:    target.conn.DatabaseName,
-		engine:    conn.Type,
 		installID: s.installID(),
 	})
 	if err != nil {
 		return VerificationFailed, fmt.Sprintf("Could not start %s restore check container: %v", target.image, err)
 	}
 	defer s.restoreChecks.docker.remove(container.id)
-	target.conn.Host, target.conn.Port = container.host, container.port
 	summary, err := s.restoreIntoTarget(ctx, &target, filePath, dump)
 	if err != nil {
 		return VerificationFailed, err.Error()
 	}
 	return VerificationPassed, fmt.Sprintf("Restored %s into %s", summary, target.image)
+}
+
+func (r *restoreCheckRunner) acquireSlot(ctx context.Context) bool {
+	select {
+	case r.slot <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (r *restoreCheckRunner) pingDocker(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return r.docker.ping(ctx)
+}
+
+func (s *BackupService) loadRestoreDump(ctx context.Context, backup *Backup, userID uuid.UUID, dbType, name string) (string, dumpSummary, func(), error) {
+	file, temporary, err := s.ensureBackupFileAvailable(ctx, backup, userID)
+	if err != nil {
+		return "", dumpSummary{}, nil, fmt.Errorf("%s is unavailable: %w", name, err)
+	}
+	cleanup := func() {
+		if temporary {
+			removeTemporaryArtifact(file)
+		}
+	}
+	dump, err := inspectDump(dbType, file)
+	if err != nil {
+		cleanup()
+		return "", dumpSummary{}, nil, fmt.Errorf("%s is unreadable: %w", name, err)
+	}
+	return file, dump, cleanup, nil
 }
 
 func (s *BackupService) restoreIntoTarget(ctx context.Context, target *restoreCheckTarget, filePath string, dump dumpSummary) (string, error) {
@@ -341,6 +363,15 @@ type restoreCheckTarget struct {
 	conn  connection.StoredConnection
 }
 
+func (t *restoreCheckTarget) start(ctx context.Context, docker *dockerEngine, branch bool, purpose containerPurpose) (*throwawayContainer, error) {
+	purpose.engine = t.conn.Type
+	container, err := docker.start(ctx, t.image, t.port, t.env, branch, purpose)
+	if err == nil {
+		t.conn.Host, t.conn.Port = container.host, container.port
+	}
+	return container, err
+}
+
 func restoreCheckTargetFor(dbType, serverVersion, dbName string) restoreCheckTarget {
 	password := randomPassword()
 	conn := connection.StoredConnection{Type: dbType, DatabaseName: dbName, Password: password}
@@ -426,27 +457,28 @@ func openMongoTarget(ctx context.Context, conn *connection.StoredConnection) (*m
 	return mongo.Connect(ctx, opts)
 }
 
-func waitForRestoreTarget(ctx context.Context, conn *connection.StoredConnection) error {
-	ping := func() error {
-		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if conn.Type == "mongodb" {
-			client, err := openMongoTarget(attemptCtx, conn)
-			if err != nil {
-				return err
-			}
-			defer client.Disconnect(context.Background())
-			return client.Ping(attemptCtx, nil)
-		}
-		db, err := openSQLTarget(conn)
+func pingRestoreDatabase(ctx context.Context, conn *connection.StoredConnection) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if conn.Type == "mongodb" {
+		client, err := openMongoTarget(ctx, conn)
 		if err != nil {
 			return err
 		}
-		defer db.Close()
-		return db.PingContext(attemptCtx)
+		defer client.Disconnect(context.Background())
+		return client.Ping(ctx, nil)
 	}
+	db, err := openSQLTarget(conn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.PingContext(ctx)
+}
+
+func waitForRestoreTarget(ctx context.Context, conn *connection.StoredConnection) error {
 	for {
-		err := ping()
+		err := pingRestoreDatabase(ctx, conn)
 		if err == nil {
 			return nil
 		}
@@ -501,15 +533,9 @@ func confirmRestoredData(ctx context.Context, conn *connection.StoredConnection,
 	var tables int
 	var rows int64
 	if conn.Type == "postgresql" {
-		const userTables = `FROM information_schema.tables WHERE table_type = 'BASE TABLE'
-			AND table_schema NOT IN ('pg_catalog', 'information_schema')`
-		if err := db.QueryRowContext(ctx, "SELECT count(*) "+userTables).Scan(&tables); err != nil {
-			return "", fmt.Errorf("count restored tables: %w", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(
-			format('SELECT count(*) AS c FROM ONLY %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint), 0) `+
-			userTables).Scan(&rows); err != nil {
-			return "", fmt.Errorf("count restored rows: %w", err)
+		tables, rows, err = countPostgresData(ctx, db, "restored ")
+		if err != nil {
+			return "", err
 		}
 	} else if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables
 		WHERE table_schema = ? AND table_type = 'BASE TABLE'`, conn.DatabaseName).Scan(&tables); err != nil {
@@ -528,6 +554,20 @@ func confirmRestoredData(ctx context.Context, conn *connection.StoredConnection,
 	return fmt.Sprintf("%d tables", tables), nil
 }
 
+func countPostgresData(ctx context.Context, db *sql.DB, label string) (tables int, rows int64, err error) {
+	const userTables = `FROM information_schema.tables WHERE table_type = 'BASE TABLE'
+		AND table_schema NOT IN ('pg_catalog', 'information_schema')`
+	if err := db.QueryRowContext(ctx, "SELECT count(*) "+userTables).Scan(&tables); err != nil {
+		return 0, 0, fmt.Errorf("count %stables: %w", label, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(
+		format('SELECT count(*) AS c FROM ONLY %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint), 0) `+
+		userTables).Scan(&rows); err != nil {
+		return 0, 0, fmt.Errorf("count %srows: %w", label, err)
+	}
+	return tables, rows, nil
+}
+
 func confirmRestoredMongo(ctx context.Context, conn *connection.StoredConnection, output []byte) (string, error) {
 	client, err := openMongoTarget(ctx, conn)
 	if err != nil {
@@ -535,25 +575,10 @@ func confirmRestoredMongo(ctx context.Context, conn *connection.StoredConnection
 	}
 	defer client.Disconnect(context.Background())
 
-	db := client.Database(conn.DatabaseName)
-	names, err := db.ListCollectionNames(ctx, bson.D{{Key: "type", Value: "collection"}})
+	collections, documents, err := countMongoData(ctx, client.Database(conn.DatabaseName), "restored ")
 	if err != nil {
-		return "", fmt.Errorf("list restored collections: %w", err)
+		return "", err
 	}
-	var collections int
-	var documents int64
-	for _, name := range names {
-		if strings.HasPrefix(name, "system.") {
-			continue
-		}
-		count, err := db.Collection(name).CountDocuments(ctx, bson.D{})
-		if err != nil {
-			return "", fmt.Errorf("count documents in %s: %w", name, err)
-		}
-		collections++
-		documents += count
-	}
-
 	if m := mongoRestoreCounts.FindSubmatch(output); m != nil {
 		restored, _ := strconv.ParseInt(string(m[1]), 10, 64)
 		if failed, _ := strconv.ParseInt(string(m[2]), 10, 64); failed > 0 {
@@ -564,4 +589,24 @@ func confirmRestoredMongo(ctx context.Context, conn *connection.StoredConnection
 		}
 	}
 	return fmt.Sprintf("%d collections and %d documents", collections, documents), nil
+}
+
+func countMongoData(ctx context.Context, db *mongo.Database, label string) (collections int, documents int64, err error) {
+	names, err := db.ListCollectionNames(ctx, bson.D{{Key: "type", Value: "collection"}})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list %scollections: %w", label, err)
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "system.") {
+			continue
+		}
+		count, err := db.Collection(name).CountDocuments(ctx, bson.D{})
+		if err != nil {
+			return 0, 0, fmt.Errorf("count documents in %s: %w", name, err)
+		}
+		collections++
+		documents += count
+	}
+
+	return collections, documents, nil
 }

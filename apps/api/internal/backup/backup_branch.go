@@ -84,30 +84,18 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 
 	ctx, cancel := context.WithTimeout(ctx, restoreCheckTimeout)
 	defer cancel()
-	select {
-	case s.restoreChecks.slot <- struct{}{}:
-		defer func() { <-s.restoreChecks.slot }()
-	case <-ctx.Done():
+	if !s.restoreChecks.acquireSlot(ctx) {
 		return nil, fmt.Errorf("Could not start the test database: %w while waiting for a restore slot", ctx.Err())
 	}
-	docker := s.restoreChecks.docker
-	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-	err = docker.ping(pingCtx)
-	pingCancel()
-	if err != nil {
+	defer func() { <-s.restoreChecks.slot }()
+	if err := s.restoreChecks.pingDocker(ctx); err != nil {
 		return nil, fmt.Errorf("Docker is not reachable from the API; check the Docker socket mount: %w", err)
 	}
-	file, temporary, err := s.ensureBackupFileAvailable(ctx, backup, userID)
+	file, dump, cleanup, err := s.loadRestoreDump(ctx, backup, userID, conn.Type, "The backup file")
 	if err != nil {
-		return nil, fmt.Errorf("The backup file is unavailable: %w", err)
+		return nil, err
 	}
-	if temporary {
-		defer removeTemporaryArtifact(file)
-	}
-	dump, err := inspectDump(conn.Type, file)
-	if err != nil {
-		return nil, fmt.Errorf("The backup file is unreadable: %w", err)
-	}
+	defer cleanup()
 
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(backup, conn))
 	if conn.Type == "mongodb" {
@@ -126,11 +114,10 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 		}
 	}()
 
-	container, err := docker.start(ctx, target.image, target.port, target.env, true, containerPurpose{
+	container, err := target.start(ctx, s.restoreChecks.docker, true, containerPurpose{
 		service:   "test-db",
 		prefix:    "velld-test",
 		dbName:    target.conn.DatabaseName,
-		engine:    conn.Type,
 		installID: lease.InstallID,
 		branchID:  lease.ID,
 	})
@@ -140,7 +127,6 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	containerID = container.id
 	_ = s.attachTestDatabaseContainer(lease.ID, container.id, container.name)
 
-	target.conn.Host, target.conn.Port = container.host, container.port
 	if _, err := s.restoreIntoTarget(ctx, &target, file, dump); err != nil {
 		return nil, err
 	}

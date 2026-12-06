@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/common/response"
@@ -98,16 +97,11 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 
 	ctx, cancel := context.WithTimeout(ctx, restoreCheckTimeout)
 	defer cancel()
-	select {
-	case s.restoreChecks.slot <- struct{}{}:
-		defer func() { <-s.restoreChecks.slot }()
-	case <-ctx.Done():
+	if !s.restoreChecks.acquireSlot(ctx) {
 		return "", fmt.Errorf("Could not start the comparison: %w while waiting for a restore slot", ctx.Err())
 	}
-	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-	err = s.restoreChecks.docker.ping(pingCtx)
-	pingCancel()
-	if err != nil {
+	defer func() { <-s.restoreChecks.slot }()
+	if err := s.restoreChecks.pingDocker(ctx); err != nil {
 		return "", fmt.Errorf("Docker is not reachable from the API; check the Docker socket mount: %w", err)
 	}
 
@@ -141,31 +135,23 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 }
 
 func (s *BackupService) readBackupSchema(ctx context.Context, b *Backup, conn *connection.StoredConnection) (databaseSchema, error) {
-	file, temporary, err := s.ensureBackupFileAvailable(ctx, b, conn.UserID)
+	file, dump, cleanup, err := s.loadRestoreDump(ctx, b, conn.UserID, conn.Type, "The backup file")
 	if err != nil {
-		return databaseSchema{}, fmt.Errorf("The backup file is unavailable: %w", err)
+		return databaseSchema{}, err
 	}
-	if temporary {
-		defer removeTemporaryArtifact(file)
-	}
-	dump, err := inspectDump(conn.Type, file)
-	if err != nil {
-		return databaseSchema{}, fmt.Errorf("The backup file is unreadable: %w", err)
-	}
+	defer cleanup()
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(b, conn))
 	docker := s.restoreChecks.docker
-	container, err := docker.start(ctx, target.image, target.port, target.env, false, containerPurpose{
+	container, err := target.start(ctx, docker, false, containerPurpose{
 		service:   "schema-diff",
 		prefix:    "velld-schema-diff",
 		dbName:    target.conn.DatabaseName,
-		engine:    conn.Type,
 		installID: s.installID(),
 	})
 	if err != nil {
 		return databaseSchema{}, fmt.Errorf("Could not start the schema comparison container: %w", err)
 	}
 	defer docker.remove(container.id)
-	target.conn.Host, target.conn.Port = container.host, container.port
 	if _, err := s.restoreIntoTarget(ctx, &target, file, dump); err != nil {
 		return databaseSchema{}, err
 	}

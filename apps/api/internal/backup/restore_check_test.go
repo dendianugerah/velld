@@ -117,6 +117,42 @@ func TestRestoreCheckTargetMatchesSourceServer(t *testing.T) {
 	}
 }
 
+func TestLoadRestoreDumpKeepsLocalArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	service := &BackupService{backupDir: dir}
+	for _, tc := range []struct {
+		name, contents, wantError string
+	}{
+		{name: "readable", contents: "archive"},
+		{name: "empty", wantError: "The backup file is unreadable: backup file is empty"},
+		{name: "missing", wantError: "The backup file is unavailable: backup file not found locally and no S3 object key available"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".archive")
+			if tc.name != "missing" {
+				if err := os.WriteFile(path, []byte(tc.contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			backup := &Backup{Path: path, Status: "completed"}
+			file, _, cleanup, err := service.loadRestoreDump(t.Context(), backup, uuid.Nil, "mongodb", "The backup file")
+			if tc.wantError == "" {
+				if err != nil || file != path {
+					t.Fatalf("load restore dump = %q, %v", file, err)
+				}
+				cleanup()
+			} else if err == nil || err.Error() != tc.wantError || cleanup != nil {
+				t.Fatalf("load restore dump error = %v, want %q and no cleanup", err, tc.wantError)
+			}
+			if tc.name != "missing" {
+				if got, err := os.ReadFile(path); err != nil || string(got) != tc.contents {
+					t.Fatalf("local artifact changed: %q, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestBackupDatabaseName(t *testing.T) {
 	id := uuid.New()
 	conn := &connection.StoredConnection{DatabaseName: "fallback"}
