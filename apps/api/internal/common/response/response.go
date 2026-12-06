@@ -1,10 +1,14 @@
 package response
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
+	"regexp"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type Pagination struct {
@@ -54,12 +58,40 @@ func SendError(w http.ResponseWriter, code int, message string) {
 }
 
 func SendLoggedError(w http.ResponseWriter, r *http.Request, code int, message string) {
-	if rw, ok := w.(*loggedResponse); ok {
-		rw.reason = message
-	} else {
-		log.Printf("%s %q status=%d error=%q", r.Method, r.URL.Path, code, message)
+	logDiagnostic(w, r, code, message)
+	SendError(w, code, message)
+}
+
+func SendPublicError(w http.ResponseWriter, r *http.Request, code int, message string, diagnostic error) {
+	if diagnostic != nil {
+		logDiagnostic(w, r, code, diagnostic.Error())
 	}
 	SendError(w, code, message)
+}
+
+var (
+	bearerPattern    = regexp.MustCompile(`(?i)\bbearer[ \t]+[^\s"'<>;,]+`)
+	urlCredentials   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@([a-z0-9\[])`)
+	mysqlCredentials = regexp.MustCompile(`(?i)[^\s:=/@]+:[^\s@]+@((?:tcp|unix)\()`)
+	passwordPattern  = regexp.MustCompile(`(?i)(["']?[\w.-]*(?:password|passwd|pwd)[\w.-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&]+)`)
+	hexKeyPattern    = regexp.MustCompile(`(?i)\b[0-9a-f]{32,}\b`)
+)
+
+func redactDiagnostic(message string) string {
+	message = bearerPattern.ReplaceAllString(message, "Bearer [redacted]")
+	message = urlCredentials.ReplaceAllString(message, "${1}[redacted]@${2}")
+	message = mysqlCredentials.ReplaceAllString(message, "[redacted]@${1}")
+	message = passwordPattern.ReplaceAllString(message, "${1}[redacted]")
+	return hexKeyPattern.ReplaceAllString(message, "[redacted]")
+}
+
+func logDiagnostic(w http.ResponseWriter, r *http.Request, code int, diagnostic string) {
+	diagnostic = redactDiagnostic(diagnostic)
+	if rw, ok := w.(*loggedResponse); ok {
+		rw.reason = diagnostic
+	} else {
+		log.Printf("%s %q status=%d error=%q request_id=%s", r.Method, redactDiagnostic(r.URL.Path), code, diagnostic, RequestID(r.Context()))
+	}
 }
 
 type loggedResponse struct {
@@ -84,9 +116,19 @@ func (w *loggedResponse) Write(data []byte) (int, error) {
 
 func (w *loggedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+type requestIDKey struct{}
+
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 func LogRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		id := uuid.NewString()
+		w.Header().Set("X-Request-Id", id)
+		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
 		rw := &loggedResponse{ResponseWriter: w}
 		next.ServeHTTP(rw, r)
 		if rw.status == 0 {
@@ -96,9 +138,9 @@ func LogRequests(next http.Handler) http.Handler {
 			if rw.reason == "" {
 				rw.reason = http.StatusText(rw.status)
 			}
-			log.Printf("%s %q status=%d duration=%s error=%q", r.Method, r.URL.Path, rw.status, time.Since(start).Round(time.Millisecond), rw.reason)
+			log.Printf("%s %q status=%d duration=%s error=%q request_id=%s", r.Method, redactDiagnostic(r.URL.Path), rw.status, time.Since(start).Round(time.Millisecond), rw.reason, id)
 		} else {
-			log.Printf("%s %q status=%d duration=%s", r.Method, r.URL.Path, rw.status, time.Since(start).Round(time.Millisecond))
+			log.Printf("%s %q status=%d duration=%s request_id=%s", r.Method, redactDiagnostic(r.URL.Path), rw.status, time.Since(start).Round(time.Millisecond), id)
 		}
 	})
 }

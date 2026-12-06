@@ -1,10 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
+	"time"
 
 	"github.com/dendianugerah/velld/internal"
 	"github.com/dendianugerah/velld/internal/auth"
@@ -21,7 +28,18 @@ import (
 )
 
 func main() {
-	secrets := common.GetSecrets()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context) error {
+	secrets, err := common.LoadSecrets()
+	if err != nil {
+		return fmt.Errorf("invalid API configuration: %w", err)
+	}
 
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
@@ -30,12 +48,12 @@ func main() {
 
 	dbDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		log.Fatalf("Failed to create database directory: %v", err)
+		return fmt.Errorf("create database directory: %w", err)
 	}
 
 	db, err := database.Init(dbPath)
 	if err != nil {
-		log.Fatalf("Failed to initialize database: %v", err)
+		return fmt.Errorf("initialize metadata database: %w", err)
 	}
 	defer db.Close()
 
@@ -44,18 +62,17 @@ func main() {
 	authRepo := auth.NewAuthRepository(db)
 	authService := auth.NewAuthService(authRepo, secrets.JWTSecret)
 
-	if secrets.AdminUsernameCredential != "" && secrets.AdminPasswordCredential != "" {
-		_, err := authService.CreateNewUserByEnvData(secrets.AdminUsernameCredential, secrets.AdminPasswordCredential)
-		if err != nil {
-			log.Println(err)
-		} else {
-			log.Println("Admin user created")
-		}
+	created, err := authService.BootstrapAdmin(secrets.AdminUsernameCredential, secrets.AdminPasswordCredential)
+	if err != nil {
+		return fmt.Errorf("bootstrap admin: %w", err)
+	}
+	if created {
+		log.Println("Admin user created")
 	}
 
 	cryptoService, err := common.NewEncryptionService(secrets.EncryptionKey)
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("initialize encryption: %w", err)
 	}
 
 	connRepo := connection.NewConnectionRepository(db, cryptoService)
@@ -66,7 +83,6 @@ func main() {
 	authMiddleware := middleware.NewAuthMiddleware(secrets.JWTSecret)
 
 	r := mux.NewRouter()
-	r.Use(middleware.CORS)
 
 	healthHandler := internal.NewHealthHandler(db)
 	r.HandleFunc("/health", healthHandler.CheckHealth).Methods("GET", "OPTIONS")
@@ -92,7 +108,7 @@ func main() {
 		cryptoService,
 	)
 	if err := backupService.InitializePG18Rehearsals(); err != nil {
-		log.Fatalf("Failed to initialize upgrade checks: %v", err)
+		return fmt.Errorf("initialize upgrade checks: %w", err)
 	}
 	go backupService.ResumeRestoreChecks()
 	go backupService.CleanExpiredBackupBranches()
@@ -100,8 +116,10 @@ func main() {
 	// Create connHandler after backupService is available
 	connHandler := connection.NewConnectionHandler(connService, backupService)
 	var adminID uuid.UUID
-	if admin, err := authRepo.GetUserByUsername(secrets.AdminUsernameCredential); err == nil {
-		adminID = admin.ID
+	if secrets.AdminUsernameCredential != "" {
+		if admin, err := authRepo.GetUserByUsername(secrets.AdminUsernameCredential); err == nil {
+			adminID = admin.ID
+		}
 	}
 	dockerHandler := connection.NewDockerDiscoveryHandler(connRepo, adminID, func(id string) error {
 		return backupService.ScheduleBackup(&backup.ScheduleBackupRequest{
@@ -146,8 +164,45 @@ func main() {
 	protected.HandleFunc("/settings", settingsHandler.UpdateSettings).Methods("PUT", "OPTIONS")
 	protected.HandleFunc("/settings/storage/test", settingsHandler.TestStorage).Methods("POST", "OPTIONS")
 
-	log.Println("Server starting on :8080")
-	if err := http.ListenAndServe(":8080", response.LogRequests(r)); err != nil {
-		log.Fatal(err)
+	server := newHTTPServer(response.LogRequests(middleware.CORS(r)))
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", server.Addr, err)
 	}
+	log.Printf("Server starting on %s", server.Addr)
+	return serveHTTP(ctx, server, listener)
+}
+
+func newHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              ":8080",
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		// No WriteTimeout: backup downloads stream without a fixed deadline.
+	}
+}
+
+func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener) error {
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+
+	select {
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve HTTP: %w", err)
+		}
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+			return fmt.Errorf("shut down HTTP server: %w", err)
+		}
+		if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve HTTP: %w", err)
+		}
+	}
+	return nil
 }
