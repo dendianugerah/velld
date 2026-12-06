@@ -1,20 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { Download } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowRight,
+  Clock3,
+  Database,
+  HardDrive,
+  RotateCw,
+} from "lucide-react";
 import { Button as KumoButton } from "@cloudflare/kumo/components/button";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { formatDistanceToNow, isValid, parseISO } from "date-fns";
 import { useBackup } from "@/hooks/use-backup";
 import { useConnections } from "@/hooks/use-connections";
 import { backupDatabaseName } from "@/lib/backup-display";
-import { formatSize, getScheduleFrequency } from "@/lib/helper";
+import { formatSize } from "@/lib/helper";
 import { typeLabels } from "@/types/base";
 import { Button } from "@/components/ui/button";
+import { DatabaseMark } from "@/components/ui/database-mark";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BackupStatus } from "@/components/ui/backup-status";
 import { PageHeader } from "@/components/layout/page-header";
 import { AddConnectionDialog } from "@/components/views/connections/add-connection-dialog";
+import { scheduleLabel } from "@/components/views/connections/connection-utils";
+import { BackupIllustration } from "./backup-illustration";
 
 function relativeTime(value?: string) {
   if (!value) return "No backups yet";
@@ -24,21 +33,16 @@ function relativeTime(value?: string) {
     : "Time unavailable";
 }
 
-function frequencyLabel(cron?: string) {
-  const frequency = getScheduleFrequency(cron);
-  if (!frequency) return "Scheduled";
-  return frequency === "test"
-    ? "Every minute"
-    : frequency === "custom"
-      ? "Custom"
-      : frequency.charAt(0).toUpperCase() + frequency.slice(1);
-}
+const sectionLink =
+  "inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring";
 
 export function ActivityList() {
   const {
     backups,
+    pagination,
     isLoading: backupsLoading,
     error: backupsError,
+    refetch: refetchBackups,
     createBackup,
     isCreating,
     downloadBackupFile,
@@ -53,6 +57,8 @@ export function ActivityList() {
   const recent = [...(backups ?? [])]
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
     .slice(0, 5);
+  const scheduled =
+    connections?.filter((connection) => connection.backup_enabled).length ?? 0;
 
   return (
     <>
@@ -60,190 +66,305 @@ export function ActivityList() {
         title="Overview"
         action={connections?.length ? <AddConnectionDialog /> : undefined}
       />
-      <div className="space-y-10">
+      {connectionsLoading ? (
+        <Skeleton className="mb-9 h-[130px] w-full rounded-xl" />
+      ) : (
+        !!connections?.length &&
+        !connectionsError && (
+          <section
+            aria-label="Backup overview"
+            className="mb-10 flex items-center justify-between gap-6 rounded-xl border border-border bg-muted/35 px-5 py-6 sm:px-7"
+          >
+            <dl className="grid flex-1 grid-cols-3 gap-4 sm:gap-8">
+              <div>
+                <dt className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                  <Database
+                    className="hidden h-3.5 w-3.5 sm:block"
+                    aria-hidden="true"
+                  />
+                  Connections
+                </dt>
+                <dd className="text-[30px] font-medium leading-none tracking-[-0.05em] tabular-nums sm:text-[36px]">
+                  {connections.length}
+                </dd>
+              </div>
+              <div>
+                <dt className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                  <Clock3
+                    className="hidden h-3.5 w-3.5 sm:block"
+                    aria-hidden="true"
+                  />
+                  Scheduled
+                </dt>
+                <dd className="text-[30px] font-medium leading-none tracking-[-0.05em] tabular-nums sm:text-[36px]">
+                  {scheduled}
+                  <span className="ms-1 text-lg font-normal tracking-normal text-muted-foreground">
+                    / {connections.length}
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                  <HardDrive
+                    className="hidden h-3.5 w-3.5 sm:block"
+                    aria-hidden="true"
+                  />
+                  Backups
+                </dt>
+                <dd className="text-[30px] font-medium leading-none tracking-[-0.05em] tabular-nums sm:text-[36px]">
+                  {backupsLoading ? (
+                    <Skeleton className="h-9 w-12" />
+                  ) : backupsError ? (
+                    <span aria-label="Unavailable">—</span>
+                  ) : (
+                    (pagination?.total ?? 0).toLocaleString()
+                  )}
+                </dd>
+              </div>
+            </dl>
+            <BackupIllustration className="-my-6 hidden w-[150px] shrink-0 xl:block" />
+          </section>
+        )
+      )}
+      <div className="space-y-9">
         <section aria-labelledby="databases-heading">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="databases-heading" className="text-sm font-semibold">
-              Connections
-            </h2>
-            <Link
-              href="/connections"
-              className="text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              Manage <span aria-hidden="true">→</span>
-            </Link>
-          </div>
-
+          {(!!connections?.length ||
+            connectionsLoading ||
+            connectionsError) && (
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2
+                id="databases-heading"
+                className="flex items-center gap-2 text-[13px] font-medium"
+              >
+                Connections
+                {!!connections?.length && (
+                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                    {connections.length}
+                  </span>
+                )}
+              </h2>
+              <Link href="/connections" className={sectionLink}>
+                View all
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            </div>
+          )}
           {connectionsLoading ? (
-            <div className="space-y-3 rounded-lg border p-4">
+            <div className="data-surface space-y-3 p-4">
               {[1, 2, 3].map((key) => (
-                <Skeleton key={key} className="h-12 w-full" />
+                <Skeleton key={key} className="h-14 w-full" />
               ))}
             </div>
           ) : connectionsError ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-4 rounded-lg border p-5 text-sm"
+              className="data-surface flex flex-wrap items-center justify-between gap-4 p-5 text-sm"
             >
-              <p className="font-medium">Couldn’t load connections.</p>
+              <p>Couldn’t load connections.</p>
               <KumoButton variant="secondary" onClick={() => refetch()}>
                 Try again
               </KumoButton>
             </div>
           ) : connections?.length ? (
-            <LayerCard className="overflow-hidden rounded-lg shadow-none">
-              <div className="hidden grid-cols-[minmax(0,1fr)_145px_130px_112px] items-center gap-4 border-b bg-muted/50 px-4 py-2.5 text-[11px] text-muted-foreground md:grid">
-                <span>Connection</span>
+            <div className="data-surface">
+              <div className="table-heading hidden grid-cols-[minmax(0,1fr)_120px_135px_100px] items-center gap-4 border-b px-5 py-2.5 md:grid">
+                <span>Database</span>
                 <span>Schedule</span>
                 <span>Last backup</span>
                 <span className="sr-only">Actions</span>
               </div>
-              {connections.slice(0, 6).map((connection) => (
+              {connections.slice(0, 5).map((connection) => (
                 <div
                   key={connection.id}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 border-b px-4 py-3.5 last:border-b-0 md:grid-cols-[minmax(0,1fr)_145px_130px_112px]"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 border-b px-4 py-4 last:border-b-0 sm:px-5 md:grid-cols-[minmax(0,1fr)_120px_135px_100px]"
                 >
-                  <div className="col-span-2 flex min-w-0 items-center md:col-span-1">
+                  <Link
+                    href={`/connections/${connection.id}`}
+                    className="group col-span-2 flex min-w-0 items-center gap-3 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring md:col-span-1"
+                  >
+                    <DatabaseMark type={connection.type} />
                     <div className="min-w-0">
-                      <Link
-                        href={`/connections/${connection.id}`}
-                        className="break-words rounded-sm text-sm font-medium hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                      >
+                      <p className="break-words text-[13px] font-medium group-hover:underline group-hover:underline-offset-4">
                         {connection.name}
-                      </Link>
-                      <p className="mt-1 break-all text-xs text-muted-foreground">
+                      </p>
+                      <p className="mt-1 break-all text-[11px] text-muted-foreground">
                         {typeLabels[connection.type] ?? connection.type}
                         {connection.type !== "d1" &&
-                          ` · ${connection.database || connection.host}`}
-                      </p>
-                      <p className="mt-1 text-[10px] text-muted-foreground md:hidden">
-                        {connection.last_backup_time
-                          ? `Last backup ${relativeTime(connection.last_backup_time)}`
-                          : "No backups yet"}
+                          ` · ${connection.database || connection.database_name || connection.host}`}
                       </p>
                     </div>
-                  </div>
-                  <div>
-                    <Link
-                      href={`/connections/${connection.id}?tab=schedule`}
-                      className="rounded-sm text-[11px] text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                      aria-label={`View schedule for ${connection.name}`}
-                    >
-                      {connection.backup_enabled
-                        ? frequencyLabel(connection.cron_schedule)
-                        : "Manual only"}
-                    </Link>
-                  </div>
-                  <p className="hidden text-[11px] text-muted-foreground md:block">
+                  </Link>
+                  <Link
+                    href={`/connections/${connection.id}?tab=schedule`}
+                    aria-label={`View schedule for ${connection.name}`}
+                    className="ms-[52px] inline-flex w-fit items-center gap-1.5 rounded-sm text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring md:ms-0"
+                  >
+                    <Clock3 className="h-3 w-3" aria-hidden="true" />
+                    {scheduleLabel(connection)}
+                  </Link>
+                  <p className="col-start-1 ms-[52px] -mt-1 text-[11px] text-muted-foreground md:col-auto md:ms-0 md:mt-0">
                     {relativeTime(connection.last_backup_time)}
                   </p>
-                  <KumoButton
-                    variant="secondary"
-                    className="justify-self-end"
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="col-start-2 row-start-2 h-8 justify-self-end bg-card px-2.5 text-[11px] md:col-auto md:row-auto"
                     disabled={isCreating}
                     onClick={() => createBackup(connection.id)}
                     aria-label={`Back up ${connection.name} now`}
                   >
-                    {isCreating ? "Starting…" : "Back up now"}
-                  </KumoButton>
+                    <RotateCw
+                      className={
+                        isCreating
+                          ? "!h-3 !w-3 animate-spin motion-reduce:animate-none"
+                          : "!h-3 !w-3"
+                      }
+                      aria-hidden="true"
+                    />
+                    {isCreating ? "Starting…" : "Back up"}
+                  </Button>
                 </div>
               ))}
-            </LayerCard>
+            </div>
           ) : (
-            <div className="rounded-xl border border-border bg-muted/40 px-6 py-12 text-center">
-              <h3 className="mb-5 text-sm font-semibold">
-                Add your first database
-              </h3>
+            <div className="flex min-h-[440px] flex-col items-center justify-center rounded-xl border border-border bg-muted/25 px-5 py-12 text-center sm:min-h-[500px]">
+              <BackupIllustration className="mb-4 w-[240px] max-w-full" />
+              <h2
+                id="databases-heading"
+                className="text-[24px] font-semibold tracking-[-0.04em]"
+              >
+                A home for your backups.
+              </h2>
+              <p className="mb-6 mt-2 max-w-[280px] text-[13px] leading-relaxed text-muted-foreground">
+                Connect your first database to get started.
+              </p>
               <AddConnectionDialog />
+              <a
+                href="https://velld.vercel.app/docs/databases"
+                target="_blank"
+                rel="noreferrer"
+                className="mt-5 text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground"
+              >
+                Supported databases
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
             </div>
           )}
         </section>
-
-        <section aria-labelledby="recent-heading">
-          <div className="mb-4 flex items-center justify-between gap-4">
-            <h2 id="recent-heading" className="text-sm font-semibold">
-              Recent backups
-            </h2>
-            <Link
-              href="/history"
-              className="shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              View history <span aria-hidden="true">→</span>
-            </Link>
-          </div>
-          <LayerCard className="overflow-hidden rounded-lg shadow-none">
-            <div className="hidden grid-cols-[minmax(0,1fr)_100px_72px_115px_32px] items-center gap-4 border-b bg-muted/50 px-4 py-2.5 text-[11px] text-muted-foreground md:grid">
-              <span>Database / file</span>
-              <span>Status</span>
-              <span className="text-end">Size</span>
-              <span>Created</span>
-              <span className="sr-only">Download</span>
+        {(!!connections?.length ||
+          !!recent.length ||
+          backupsLoading ||
+          backupsError) && (
+          <section aria-labelledby="recent-heading">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <h2 id="recent-heading" className="text-[13px] font-medium">
+                Recent backups
+              </h2>
+              <Link href="/history" className={sectionLink}>
+                View history
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
             </div>
-            {backupsLoading ? (
-              <div className="space-y-4 p-4">
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-10 w-full" />
+            <div className="data-surface">
+              <div className="table-heading hidden grid-cols-[minmax(0,1fr)_100px_72px_120px_32px] items-center gap-4 border-b px-5 py-2.5 md:grid">
+                <span>Backup</span>
+                <span>Status</span>
+                <span className="text-end">Size</span>
+                <span>Created</span>
+                <span className="sr-only">Download</span>
               </div>
-            ) : backupsError ? (
-              <p role="alert" className="p-5 text-xs text-destructive">
-                Couldn’t load backups.
-              </p>
-            ) : recent.length ? (
-              recent.map((backup) => {
-                const connection = connections?.find(
-                  (c) => c.id === backup.connection_id,
-                );
-                const filename =
-                  backup.path.split(/[\\/]/).pop() || "Backup file";
-                return (
-                  <div
-                    key={backup.id}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-b px-4 py-3.5 last:border-b-0 md:grid-cols-[minmax(0,1fr)_100px_72px_115px_32px] md:gap-4"
+              {backupsLoading ? (
+                <div className="space-y-4 p-5">
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ) : backupsError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm"
+                >
+                  <p>Couldn’t load backups.</p>
+                  <KumoButton
+                    variant="secondary"
+                    onClick={() => refetchBackups()}
                   >
-                    <div className="min-w-0">
-                      <p className="break-words text-[12px] font-medium">
-                        {backupDatabaseName(backup) ||
-                          connection?.name ||
-                          "Database backup"}
-                      </p>
-                      <p className="mt-1 break-all font-mono text-[10px] leading-relaxed text-muted-foreground">
-                        {filename}
-                      </p>
-                    </div>
-                    <BackupStatus status={backup.status} />
-                    <span className="text-[11px] tabular-nums text-muted-foreground md:text-end">
-                      {formatSize(backup.size)}
-                      <span className="ms-2 md:hidden">
-                        · {relativeTime(backup.created_at)}
-                      </span>
-                    </span>
-                    <span className="hidden text-[11px] text-muted-foreground md:block">
-                      {relativeTime(backup.created_at)}
-                    </span>
-                    <div className="justify-self-end">
-                      {backup.status === "completed" && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground"
-                          aria-label={`Download ${filename}`}
-                          disabled={isDownloading}
-                          onClick={() => downloadBackupFile(backup)}
+                    Try again
+                  </KumoButton>
+                </div>
+              ) : recent.length ? (
+                recent.map((backup) => {
+                  const connection = connections?.find(
+                    (c) => c.id === backup.connection_id,
+                  );
+                  const filename =
+                    backup.path.split(/[\\/]/).pop() || "Backup file";
+                  return (
+                    <div
+                      key={backup.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-b px-4 py-3.5 last:border-b-0 sm:px-5 md:grid-cols-[minmax(0,1fr)_100px_72px_120px_32px] md:gap-4"
+                    >
+                      <Link
+                        href={`/history/${backup.id}`}
+                        className="group min-w-0 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <p className="break-words text-xs font-medium group-hover:underline group-hover:underline-offset-4">
+                          {backupDatabaseName(backup) ||
+                            connection?.name ||
+                            "Database backup"}
+                        </p>
+                        <p
+                          className="mt-1 truncate font-mono text-[10px] text-muted-foreground"
+                          title={filename}
                         >
-                          <Download className="!h-3.5 !w-3.5" />
-                        </Button>
-                      )}
+                          {filename}
+                        </p>
+                      </Link>
+                      <BackupStatus status={backup.status} />
+                      <span className="text-[11px] tabular-nums text-muted-foreground md:text-end">
+                        {formatSize(backup.size)}
+                        <span className="ms-2 md:hidden">
+                          · {relativeTime(backup.created_at)}
+                        </span>
+                      </span>
+                      <span className="hidden text-[11px] text-muted-foreground md:block">
+                        {relativeTime(backup.created_at)}
+                      </span>
+                      <div className="justify-self-end">
+                        {backup.status === "completed" && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-muted-foreground"
+                            aria-label={`Download ${filename}`}
+                            disabled={isDownloading}
+                            onClick={() => downloadBackupFile(backup)}
+                          >
+                            <ArrowDownToLine
+                              className="!h-3.5 !w-3.5"
+                              aria-hidden="true"
+                            />
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            ) : (
-              <p className="px-5 py-9 text-center text-sm text-muted-foreground">
-                No backups yet.
-              </p>
-            )}
-          </LayerCard>
-        </section>
+                  );
+                })
+              ) : (
+                <div className="flex flex-col items-center gap-2 px-5 py-10">
+                  <HardDrive
+                    className="mb-1 h-5 w-5 text-muted-foreground"
+                    strokeWidth={1.4}
+                    aria-hidden="true"
+                  />
+                  <p className="text-[13px] font-medium">No backups yet</p>
+                  <p className="text-xs text-muted-foreground">
+                    Start a backup from one of your connections.
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
       </div>
     </>
   );
