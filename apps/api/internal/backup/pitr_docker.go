@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/dendianugerah/velld/internal/dockerapi"
 )
 
 type recoveryFile struct {
@@ -23,12 +25,7 @@ func (d *dockerEngine) uploadRecovery(ctx context.Context, id, data string, file
 	go func() {
 		writer.CloseWithError(writeRecoveryArchive(ctx, writer, data, files))
 	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://docker/containers/"+id+"/archive?path=%2F", reader)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-tar")
-	resp, err := d.client.Do(req)
+	resp, err := dockerapi.Request(ctx, d.client, http.MethodPut, "/containers/"+id+"/archive?path=%2F", "application/x-tar", reader)
 	if err != nil {
 		return err
 	}
@@ -122,7 +119,7 @@ func writeRecoveryArchive(ctx context.Context, output io.Writer, data string, fi
 
 func (d *dockerEngine) recoveryRunning(ctx context.Context, id string) bool {
 	var details struct{ State struct{ Running bool } }
-	code, err := d.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, &details)
+	code, err := d.do(ctx, http.MethodGet, dockerapi.InspectPath(id), nil, &details)
 	return err == nil && code == http.StatusOK && details.State.Running
 }
 
@@ -134,12 +131,7 @@ func (d *dockerEngine) recoveryExec(ctx context.Context, id string, args []strin
 	if err != nil || code != http.StatusCreated {
 		return "", fmt.Errorf("create PostgreSQL recovery query: Docker status %d: %w", code, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker/exec/"+exec.Id+"/start", strings.NewReader("{}"))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := d.client.Do(req)
+	resp, err := dockerapi.Request(ctx, d.client, http.MethodPost, "/exec/"+exec.Id+"/start", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		return "", err
 	}

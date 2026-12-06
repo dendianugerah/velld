@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dendianugerah/velld/internal/dockerapi"
 )
 
 type dockerDiscovery struct {
@@ -25,7 +26,7 @@ func dockerSocketPaths() []string {
 	home, _ := os.UserHomeDir()
 	paths = appendDockerSocket(paths, os.Getenv("DOCKER_HOST"))
 	paths = appendDockerSocket(paths, dockerContextHost(home))
-	paths = append(paths, "/var/run/docker.sock")
+	paths = append(paths, dockerapi.DefaultSocket)
 	if home != "" {
 		paths = append(paths,
 			filepath.Join(home, ".docker", "run", "docker.sock"),
@@ -102,54 +103,17 @@ func dockerContextHost(home string) string {
 }
 
 func newDockerDiscovery(sockets []string, selfHostname string) *dockerDiscovery {
-	dialer := &net.Dialer{}
 	d := &dockerDiscovery{selfHostname: selfHostname}
 	for _, socket := range sockets {
-		d.clients = append(d.clients, &http.Client{
-			Timeout: 5 * time.Second,
-			Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "unix", socket)
-			}},
-		})
+		d.clients = append(d.clients, dockerapi.NewClient(socket, 5*time.Second))
 	}
 	return d
 }
 
-type dockerContainer struct {
-	ID    string
-	Image string
-}
-
-type dockerNetwork struct {
-	NetworkID string
-	IPAddress string
-	Aliases   []string
-}
-
-type dockerBinding struct {
-	HostIP   string
-	HostPort string
-}
-
-type dockerInspect struct {
-	Name   string
-	Config struct {
-		Image  string
-		Env    []string
-		Labels map[string]string
-	}
-	State           struct{ Running bool }
-	NetworkSettings struct {
-		Networks map[string]dockerNetwork
-		Ports    map[string][]dockerBinding
-	}
-	HostConfig struct{ NetworkMode string }
-}
-
-type dockerEndpoint struct {
-	host string
-	port int
-}
+type dockerInspect = dockerapi.Inspect
+type dockerEndpoint = dockerapi.Endpoint
+type dockerNetwork = dockerapi.Network
+type dockerBinding = dockerapi.PortBinding
 
 type dockerCandidate struct {
 	ID     string `json:"id"`
@@ -163,30 +127,18 @@ type dockerCandidate struct {
 	endpoints []dockerEndpoint
 }
 
-func dockerImageName(image string) string {
-	image, _, _ = strings.Cut(image, "@")
-	image = image[strings.LastIndex(image, "/")+1:]
-	image, _, _ = strings.Cut(image, ":")
-	return image
-}
-
 func dockerImage(image string) (dbType string, port int) {
-	switch dockerImageName(image) {
-	case "postgres", "postgis", "timescaledb", "pgvector":
-		return "postgresql", 5432
-	case "mysql", "mariadb", "percona":
-		return "mysql", 3306
-	case "mongo", "mongodb":
-		return "mongodb", 27017
-	default:
-		return "", 0
+	dbType, port = dockerapi.DatabaseImage(dockerapi.ImageName(image))
+	if dbType == "mariadb" {
+		dbType = "mysql"
 	}
+	return dbType, port
 }
 
 func isVelldManagedContainer(labels map[string]string) bool {
-	return labels["velld.managed"] == "true" ||
+	return labels[dockerapi.ManagedLabel] == "true" ||
 		labels["velld.backup-branch"] == "true" ||
-		labels["velld.restore-check"] == "true" ||
+		labels[dockerapi.RestoreCheckLabel] == "true" ||
 		labels["velld.pg18-rehearsal"] == "true"
 }
 
@@ -200,7 +152,7 @@ func dockerConnection(id string, container dockerInspect, ownNetworks map[string
 	}
 
 	name := strings.TrimPrefix(container.Name, "/")
-	endpoints := dockerEndpoints(container, name, port, ownNetworks, inContainer)
+	endpoints := container.Endpoints(port, ownNetworks, inContainer, dockerapi.Discovery)
 	if len(endpoints) == 0 {
 		return dockerCandidate{}, false
 	}
@@ -211,7 +163,7 @@ func dockerConnection(id string, container dockerInspect, ownNetworks map[string
 			env[key] = value
 		}
 	}
-	config := ConnectionConfig{Name: name, Type: dbType, Host: endpoints[0].host, Port: endpoints[0].port}
+	config := ConnectionConfig{Name: name, Type: dbType, Host: endpoints[0].Host, Port: endpoints[0].Port}
 	switch dbType {
 	case "postgresql":
 		config.Username, config.Password = env["POSTGRES_USER"], env["POSTGRES_PASSWORD"]
@@ -223,7 +175,7 @@ func dockerConnection(id string, container dockerInspect, ownNetworks map[string
 			config.Database = config.Username
 		}
 	case "mysql":
-		if dockerImageName(container.Config.Image) == "mariadb" {
+		if dockerapi.ImageName(container.Config.Image) == "mariadb" {
 			for _, key := range []string{"USER", "PASSWORD", "DATABASE", "ROOT_PASSWORD"} {
 				if value := env["MARIADB_"+key]; value != "" {
 					env["MYSQL_"+key] = value
@@ -249,60 +201,8 @@ func dockerConnection(id string, container dockerInspect, ownNetworks map[string
 	}, true
 }
 
-func dockerEndpoints(container dockerInspect, name string, port int, ownNetworks map[string]dockerNetwork, inContainer bool) []dockerEndpoint {
-	var endpoints []dockerEndpoint
-	var networkNames []string
-	for networkName := range container.NetworkSettings.Networks {
-		networkNames = append(networkNames, networkName)
-	}
-	sort.Strings(networkNames)
-	for _, networkName := range networkNames {
-		network := container.NetworkSettings.Networks[networkName]
-		if own, shared := ownNetworks[networkName]; shared && own.NetworkID == network.NetworkID {
-			if networkName != "bridge" && name != "" {
-				endpoints = append(endpoints, dockerEndpoint{name, port})
-				for _, alias := range network.Aliases {
-					endpoints = append(endpoints, dockerEndpoint{alias, port})
-				}
-			}
-			if network.IPAddress != "" {
-				endpoints = append(endpoints, dockerEndpoint{network.IPAddress, port})
-			}
-		}
-	}
-	host := "127.0.0.1"
-	if inContainer {
-		host = "host.docker.internal"
-	}
-	if container.HostConfig.NetworkMode == "host" {
-		endpoints = append(endpoints, dockerEndpoint{host, port})
-	}
-	for _, binding := range container.NetworkSettings.Ports[strconv.Itoa(port)+"/tcp"] {
-		published, err := strconv.Atoi(binding.HostPort)
-		if err != nil || published <= 0 || published > 65535 {
-			continue
-		}
-		ip := net.ParseIP(binding.HostIP)
-		switch {
-		case ip != nil && ip.IsLoopback():
-			if !inContainer {
-				endpoints = append(endpoints, dockerEndpoint{binding.HostIP, published})
-			}
-		case binding.HostIP == "" || binding.HostIP == "0.0.0.0":
-			endpoints = append(endpoints, dockerEndpoint{host, published})
-		case ip != nil && ip.To4() != nil:
-			endpoints = append(endpoints, dockerEndpoint{binding.HostIP, published})
-		}
-	}
-	return endpoints
-}
-
 func getDocker(ctx context.Context, client *http.Client, path string, dest any) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
-	if err != nil {
-		return false, err
-	}
-	resp, err := client.Do(req)
+	resp, err := dockerapi.Request(ctx, client, http.MethodGet, path, "", nil)
 	if err != nil {
 		return false, err
 	}
@@ -319,11 +219,7 @@ func getDocker(ctx context.Context, client *http.Client, path string, dest any) 
 func pingDockerSocket(ctx context.Context, client *http.Client) bool {
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := client.Do(req)
+	resp, err := dockerapi.Request(ctx, client, http.MethodGet, "/_ping", "", nil)
 	if err != nil {
 		return false
 	}
@@ -346,14 +242,14 @@ func (d *dockerDiscovery) scan(ctx context.Context) ([]dockerCandidate, string) 
 	if client == nil {
 		return candidates, "Docker is unavailable. Set DOCKER_HOST to a Unix socket or check that the API can access /var/run/docker.sock."
 	}
-	var containers []dockerContainer
-	if found, err := getDocker(ctx, client, "/containers/json", &containers); err != nil || !found {
+	var containers []dockerapi.Container
+	if found, err := getDocker(ctx, client, dockerapi.ContainersPath, &containers); err != nil || !found {
 		return candidates, "Could not list Docker containers."
 	}
 
 	var self dockerInspect
 	if d.selfHostname != "" {
-		if _, err := getDocker(ctx, client, "/containers/"+d.selfHostname+"/json", &self); err != nil {
+		if _, err := getDocker(ctx, client, dockerapi.InspectPath(d.selfHostname), &self); err != nil {
 			return candidates, "Could not read the API container's Docker networks."
 		}
 	}
@@ -363,13 +259,13 @@ func (d *dockerDiscovery) scan(ctx context.Context) ([]dockerCandidate, string) 
 			continue
 		}
 		var details dockerInspect
-		found, err := getDocker(ctx, client, "/containers/"+container.ID+"/json", &details)
+		found, err := getDocker(ctx, client, dockerapi.InspectPath(container.Id), &details)
 		if err != nil {
 			hint = "Some Docker containers could not be inspected."
 			continue
 		}
 		if found {
-			if candidate, ok := dockerConnection(container.ID, details, self.NetworkSettings.Networks, d.selfHostname != ""); ok {
+			if candidate, ok := dockerConnection(container.Id, details, self.NetworkSettings.Networks, d.selfHostname != ""); ok {
 				candidates = append(candidates, candidate)
 			}
 		}
@@ -380,7 +276,7 @@ func (d *dockerDiscovery) scan(ctx context.Context) ([]dockerCandidate, string) 
 
 func (c dockerCandidate) alreadyAdded(connections map[string]map[dockerEndpoint]bool) bool {
 	for _, endpoint := range c.endpoints {
-		if connections[c.Type][normalizeDockerEndpoint(endpoint.host, endpoint.port)] {
+		if connections[c.Type][normalizeDockerEndpoint(endpoint.Host, endpoint.Port)] {
 			return true
 		}
 	}
@@ -388,9 +284,5 @@ func (c dockerCandidate) alreadyAdded(connections map[string]map[dockerEndpoint]
 }
 
 func normalizeDockerEndpoint(host string, port int) dockerEndpoint {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if host == "localhost" {
-		host = "127.0.0.1"
-	}
-	return dockerEndpoint{host, port}
+	return dockerapi.NormalizeEndpoint(host, port)
 }

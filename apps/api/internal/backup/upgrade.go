@@ -266,7 +266,7 @@ func (s *BackupService) upgradeConnectionWithTimeout(
 		// If the original container used an ephemeral host port, detect its new bound port after restart.
 		verifyConn := *conn
 		if restarted, inspErr := docker.inspectContainer(rbCtx, orig.ID); inspErr == nil {
-			if newPort := resolvePublishedPort(restarted, containerPort); newPort > 0 && newPort != conn.Port {
+			if newPort := restarted.PublishedPort(containerPort); newPort > 0 && newPort != conn.Port {
 				verifyConn.Port = newPort
 				conn.Port = newPort
 				_ = s.connStorage.Update(*conn)

@@ -6,19 +6,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
+
+	"github.com/dendianugerah/velld/internal/dockerapi"
 )
 
 const (
-	restoreCheckLabel        = "velld.restore-check"
-	velldManagedLabel        = "velld.managed"
+	restoreCheckLabel        = dockerapi.RestoreCheckLabel
+	velldManagedLabel        = dockerapi.ManagedLabel
 	velldInstallIDLabel      = "velld.install-id"
 	velldBranchIDLabel       = "velld.branch-id"
 	defaultComposeProject    = "velld"
@@ -53,35 +53,25 @@ type dockerEngine struct {
 }
 
 func newDockerEngine() *dockerEngine {
-	socket := "/var/run/docker.sock"
-	if host := os.Getenv("DOCKER_HOST"); strings.HasPrefix(host, "unix://") {
-		socket = strings.TrimPrefix(host, "unix://")
+	socket := dockerapi.DefaultSocket
+	if path, ok := strings.CutPrefix(os.Getenv("DOCKER_HOST"), "unix://"); ok {
+		socket = path
 	}
-	dialer := &net.Dialer{}
-	return &dockerEngine{client: &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socket)
-		},
-	}}}
+	return &dockerEngine{client: dockerapi.NewClient(socket, 0)}
 }
 
 func (d *dockerEngine) do(ctx context.Context, method, path string, body, dest any) (int, error) {
 	var reader io.Reader
+	var contentType string
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			return 0, err
 		}
 		reader = bytes.NewReader(encoded)
+		contentType = "application/json"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, reader)
-	if err != nil {
-		return 0, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := d.client.Do(req)
+	resp, err := dockerapi.Request(ctx, d.client, method, path, contentType, reader)
 	if err != nil {
 		return 0, err
 	}
@@ -119,12 +109,8 @@ func (d *dockerEngine) pullImage(ctx context.Context, image string) error {
 	if tag == "" {
 		tag = "latest"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"http://docker/images/create?fromImage="+url.QueryEscape(name)+"&tag="+url.QueryEscape(tag), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := d.client.Do(req)
+	resp, err := dockerapi.Request(ctx, d.client, http.MethodPost,
+		"/images/create?fromImage="+url.QueryEscape(name)+"&tag="+url.QueryEscape(tag), "", nil)
 	if err != nil {
 		return err
 	}
@@ -156,17 +142,6 @@ type throwawayContainer struct {
 	publishedPort int
 }
 
-type containerInspect struct {
-	Config struct {
-		Labels map[string]string
-	}
-	NetworkSettings struct {
-		Networks map[string]struct{ IPAddress string }
-		Ports    map[string][]struct{ HostIP, HostPort string }
-	}
-	HostConfig struct{ NetworkMode string }
-}
-
 // selfContainerInfo returns a Docker network shared with this process and its Compose project
 // metadata when running in a container. Outside Docker (or without a project label), project
 // defaults to "velld".
@@ -176,8 +151,8 @@ func (d *dockerEngine) selfContainerInfo(ctx context.Context) selfComposeInfo {
 	if err != nil || hostname == "" {
 		return info
 	}
-	var self containerInspect
-	if status, err := d.do(ctx, http.MethodGet, "/containers/"+hostname+"/json", nil, &self); err != nil || status != http.StatusOK {
+	var self dockerapi.Inspect
+	if status, err := d.do(ctx, http.MethodGet, dockerapi.InspectPath(hostname), nil, &self); err != nil || status != http.StatusOK {
 		return info
 	}
 	if project := strings.TrimSpace(self.Config.Labels[composeProjectLabel]); project != "" {
@@ -340,7 +315,7 @@ func (d *dockerEngine) startConfigured(ctx context.Context, image string, contai
 	}
 	self := d.selfContainerInfo(ctx)
 	network := self.network
-	port := strconv.Itoa(containerPort) + "/tcp"
+	port := dockerapi.TCPPortKey(containerPort)
 	memoryBytes, nanoCPUs, pidsLimit := disposableContainerLimits(purpose.engine)
 	hostConfig := map[string]any{
 		"AutoRemove": false,
@@ -359,7 +334,6 @@ func (d *dockerEngine) startConfigured(ctx context.Context, image string, contai
 		hostConfig["PortBindings"] = map[string]any{port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}}
 	}
 	labels := managedContainerLabels(self, purpose, branch)
-	var created struct{ Id string }
 	spec := map[string]any{
 		"Image": image, "Env": env, "Labels": labels,
 		"ExposedPorts": map[string]any{port: map[string]any{}}, "HostConfig": hostConfig,
@@ -376,32 +350,41 @@ func (d *dockerEngine) startConfigured(ctx context.Context, image string, contai
 		spec[key] = value
 	}
 	name := managedContainerName(purpose.prefix, purpose.dbName)
-	if _, err := d.do(ctx, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), spec, &created); err != nil {
+	id, err := d.createContainer(ctx, name, spec)
+	if err != nil {
 		return nil, err
 	}
-	container := &throwawayContainer{id: created.Id, name: name}
-	if _, err := d.do(ctx, http.MethodPost, "/containers/"+created.Id+"/start", nil, nil); err != nil {
-		d.remove(created.Id)
+	container := &throwawayContainer{id: id, name: name}
+	if _, err := d.do(ctx, http.MethodPost, "/containers/"+id+"/start", nil, nil); err != nil {
+		d.remove(id)
 		return nil, err
 	}
-	var details containerInspect
-	if _, err := d.do(ctx, http.MethodGet, "/containers/"+created.Id+"/json", nil, &details); err != nil {
-		d.remove(created.Id)
+	var details dockerapi.Inspect
+	if _, err := d.do(ctx, http.MethodGet, dockerapi.InspectPath(id), nil, &details); err != nil {
+		d.remove(id)
 		return nil, err
 	}
-	if bindings := details.NetworkSettings.Ports[port]; len(bindings) > 0 {
-		container.publishedPort, _ = strconv.Atoi(bindings[0].HostPort)
-	}
+	container.publishedPort = details.PublishedPort(containerPort)
 	if network != "" {
 		container.host, container.port = details.NetworkSettings.Networks[network].IPAddress, containerPort
 	} else {
 		container.host, container.port = "127.0.0.1", container.publishedPort
 	}
 	if container.host == "" || container.port == 0 || (branch && container.publishedPort == 0) {
-		d.remove(created.Id)
+		d.remove(id)
 		return nil, fmt.Errorf("could not find an address for the throwaway database container")
 	}
 	return container, nil
+}
+
+func (d *dockerEngine) createContainer(ctx context.Context, name string, spec map[string]any) (string, error) {
+	path := "/containers/create"
+	if name != "" {
+		path += "?name=" + url.QueryEscape(name)
+	}
+	var created struct{ Id string }
+	_, err := d.do(ctx, http.MethodPost, path, spec, &created)
+	return created.Id, err
 }
 
 func (d *dockerEngine) remove(id string) {
@@ -416,46 +399,19 @@ func (d *dockerEngine) removeChecked(ctx context.Context, id string) error {
 	if id == "" {
 		return nil
 	}
-	status, err := d.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(id)+"?force=true&v=true", nil, nil)
-	if err != nil {
-		return err
-	}
-	if status == http.StatusNotFound {
-		return nil
-	}
-	return nil
+	_, err := d.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(id)+"?force=true&v=true", nil, nil)
+	return err
 }
 
-type listedDockerContainer struct {
-	Id      string
-	Names   []string
-	Created int64
-	Labels  map[string]string
-}
+type listedDockerContainer = dockerapi.Container
 
 func (d *dockerEngine) listContainersByLabels(ctx context.Context, labels ...string) ([]listedDockerContainer, error) {
 	filters, _ := json.Marshal(map[string][]string{"label": labels})
 	var containers []listedDockerContainer
-	if _, err := d.do(ctx, http.MethodGet, "/containers/json?all=true&filters="+url.QueryEscape(string(filters)), nil, &containers); err != nil {
+	if _, err := d.do(ctx, http.MethodGet, dockerapi.ContainersPath+"?all=true&filters="+url.QueryEscape(string(filters)), nil, &containers); err != nil {
 		return nil, err
 	}
 	return containers, nil
-}
-
-func (d *dockerEngine) removeLeftovers(ctx context.Context) {
-	d.removeContainersBefore(ctx, restoreCheckLabel, time.Now())
-}
-
-func (d *dockerEngine) removeContainersBefore(ctx context.Context, label string, cutoff time.Time) {
-	containers, err := d.listContainersByLabels(ctx, label)
-	if err != nil {
-		return
-	}
-	for _, container := range containers {
-		if container.Created <= cutoff.Unix() {
-			d.remove(container.Id)
-		}
-	}
 }
 
 func (d *dockerEngine) removeOwnedLeftovers(ctx context.Context, label, installID string) error {

@@ -6,16 +6,15 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/dendianugerah/velld/internal/connection"
+	"github.com/dendianugerah/velld/internal/dockerapi"
 )
 
 const (
@@ -23,71 +22,10 @@ const (
 	upgradeStopTimeout = 30
 )
 
-type dockerPortBind struct {
-	HostIP   string `json:"HostIp"`
-	HostPort string `json:"HostPort"`
-}
-
-type dockerMountSpec struct {
-	Type     string `json:"Type"`
-	Source   string `json:"Source"`
-	Target   string `json:"Target"`
-	ReadOnly bool   `json:"ReadOnly,omitempty"`
-}
-
-type dockerMountInfo struct {
-	Type        string `json:"Type"`
-	Name        string `json:"Name"`
-	Source      string `json:"Source"`
-	Destination string `json:"Destination"`
-	RW          bool   `json:"RW"`
-}
-
-type dockerNetworkSettings struct {
-	NetworkID string   `json:"NetworkID"`
-	IPAddress string   `json:"IPAddress"`
-	Aliases   []string `json:"Aliases"`
-}
-
-type upgradeContainerInspect struct {
-	ID    string `json:"Id"`
-	Name  string `json:"Name"`
-	Image string `json:"Image"`
-	State struct {
-		Running   bool   `json:"Running"`
-		Status    string `json:"Status"`
-		ExitCode  int    `json:"ExitCode"`
-		OOMKilled bool   `json:"OOMKilled"`
-		Error     string `json:"Error"`
-	} `json:"State"`
-	Config struct {
-		Image        string              `json:"Image"`
-		Env          []string            `json:"Env"`
-		Cmd          []string            `json:"Cmd"`
-		Entrypoint   []string            `json:"Entrypoint"`
-		Labels       map[string]string   `json:"Labels"`
-		User         string              `json:"User"`
-		WorkingDir   string              `json:"WorkingDir"`
-		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
-	} `json:"Config"`
-	HostConfig struct {
-		Binds         []string                    `json:"Binds"`
-		NetworkMode   string                      `json:"NetworkMode"`
-		PortBindings  map[string][]dockerPortBind `json:"PortBindings"`
-		RestartPolicy struct {
-			Name              string `json:"Name"`
-			MaximumRetryCount int    `json:"MaximumRetryCount"`
-		} `json:"RestartPolicy"`
-		ExtraHosts []string          `json:"ExtraHosts"`
-		ShmSize    int64             `json:"ShmSize"`
-		Mounts     []dockerMountSpec `json:"Mounts"`
-	} `json:"HostConfig"`
-	Mounts          []dockerMountInfo `json:"Mounts"`
-	NetworkSettings struct {
-		Networks map[string]dockerNetworkSettings `json:"Networks"`
-		Ports    map[string][]dockerPortBind      `json:"Ports"`
-	} `json:"NetworkSettings"`
-}
+type dockerPortBind = dockerapi.PortBinding
+type dockerMountSpec = dockerapi.MountSpec
+type dockerMountInfo = dockerapi.MountInfo
+type upgradeContainerInspect = dockerapi.Inspect
 
 type dockerImageInspect struct {
 	ID     string `json:"Id"`
@@ -98,32 +36,8 @@ type dockerImageInspect struct {
 	} `json:"Config"`
 }
 
-type dockerEndpoint struct {
-	host string
-	port int
-}
-
-func upgradeImageFamily(image string) (dbType string, defaultPort int) {
-	base := image
-	base, _, _ = strings.Cut(base, "@")
-	base = base[strings.LastIndex(base, "/")+1:]
-	base, _, _ = strings.Cut(base, ":")
-	switch strings.ToLower(base) {
-	case "postgres", "postgis", "timescaledb", "pgvector":
-		return "postgresql", 5432
-	case "mysql", "percona":
-		return "mysql", 3306
-	case "mariadb":
-		return "mariadb", 3306
-	case "mongo", "mongodb":
-		return "mongodb", 27017
-	default:
-		return "", 0
-	}
-}
-
 func imageMatchesConnectionType(connType, image string) (int, bool) {
-	family, port := upgradeImageFamily(image)
+	family, port := dockerapi.DatabaseImage(strings.ToLower(dockerapi.ImageName(image)))
 	if family == "" {
 		return 0, false
 	}
@@ -156,15 +70,7 @@ func validateTargetUpgradeImage(connType, currentImage, targetImage string) erro
 	return nil
 }
 
-func normalizeEndpoint(host string, port int) dockerEndpoint {
-	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if host == "localhost" {
-		host = "127.0.0.1"
-	}
-	return dockerEndpoint{host: host, port: port}
-}
-
-func (d *dockerEngine) selfContainerNetworks(ctx context.Context) (map[string]dockerNetworkSettings, bool) {
+func (d *dockerEngine) selfContainerNetworks(ctx context.Context) (map[string]dockerapi.Network, bool) {
 	if _, err := os.Stat("/.dockerenv"); err != nil {
 		return nil, false
 	}
@@ -173,74 +79,21 @@ func (d *dockerEngine) selfContainerNetworks(ctx context.Context) (map[string]do
 		return nil, false
 	}
 	var self upgradeContainerInspect
-	status, err := d.do(ctx, http.MethodGet, "/containers/"+hostname+"/json", nil, &self)
+	status, err := d.do(ctx, http.MethodGet, dockerapi.InspectPath(hostname), nil, &self)
 	if err != nil || status != http.StatusOK {
 		return nil, true
 	}
 	return self.NetworkSettings.Networks, true
 }
 
-func containerEndpoints(c upgradeContainerInspect, defaultPort int, ownNetworks map[string]dockerNetworkSettings, inContainer bool) []dockerEndpoint {
-	var endpoints []dockerEndpoint
-	name := strings.TrimPrefix(c.Name, "/")
-
-	for netName, netCfg := range c.NetworkSettings.Networks {
-		if own, shared := ownNetworks[netName]; shared && own.NetworkID == netCfg.NetworkID {
-			if netName != "bridge" && name != "" {
-				endpoints = append(endpoints, normalizeEndpoint(name, defaultPort))
-				for _, alias := range netCfg.Aliases {
-					endpoints = append(endpoints, normalizeEndpoint(alias, defaultPort))
-				}
-			}
-			if netCfg.IPAddress != "" {
-				endpoints = append(endpoints, normalizeEndpoint(netCfg.IPAddress, defaultPort))
-			}
-		} else if !inContainer && netCfg.IPAddress != "" {
-			endpoints = append(endpoints, normalizeEndpoint(netCfg.IPAddress, defaultPort))
-		}
-	}
-
-	host := "127.0.0.1"
-	if inContainer {
-		host = "host.docker.internal"
-	}
-	if c.HostConfig.NetworkMode == "host" {
-		endpoints = append(endpoints, normalizeEndpoint(host, defaultPort))
-	}
-
-	portKey := strconv.Itoa(defaultPort) + "/tcp"
-	for _, binding := range c.NetworkSettings.Ports[portKey] {
-		published, err := strconv.Atoi(binding.HostPort)
-		if err != nil || published <= 0 || published > 65535 {
-			continue
-		}
-		ip := net.ParseIP(binding.HostIP)
-		switch {
-		case ip != nil && ip.IsLoopback():
-			if !inContainer {
-				endpoints = append(endpoints, normalizeEndpoint(binding.HostIP, published))
-			}
-		case binding.HostIP == "" || binding.HostIP == "0.0.0.0" || binding.HostIP == "::":
-			endpoints = append(endpoints, normalizeEndpoint(host, published))
-			endpoints = append(endpoints, normalizeEndpoint("127.0.0.1", published))
-		case ip != nil && ip.To4() != nil:
-			endpoints = append(endpoints, normalizeEndpoint(binding.HostIP, published))
-		}
-	}
-	return endpoints
-}
-
 func (d *dockerEngine) findContainerForConnection(ctx context.Context, conn *connection.StoredConnection) (*upgradeContainerInspect, int, error) {
-	var containers []struct {
-		ID    string `json:"Id"`
-		Image string `json:"Image"`
-	}
-	if _, err := d.do(ctx, http.MethodGet, "/containers/json", nil, &containers); err != nil {
+	var containers []dockerapi.Container
+	if _, err := d.do(ctx, http.MethodGet, dockerapi.ContainersPath, nil, &containers); err != nil {
 		return nil, 0, fmt.Errorf("list Docker containers: %w", err)
 	}
 
 	ownNetworks, inContainer := d.selfContainerNetworks(ctx)
-	target := normalizeEndpoint(conn.Host, conn.Port)
+	target := dockerapi.NormalizeEndpoint(strings.TrimSpace(conn.Host), conn.Port)
 
 	for _, item := range containers {
 		defaultPort, ok := imageMatchesConnectionType(conn.Type, item.Image)
@@ -248,15 +101,15 @@ func (d *dockerEngine) findContainerForConnection(ctx context.Context, conn *con
 			continue
 		}
 		var details upgradeContainerInspect
-		status, err := d.do(ctx, http.MethodGet, "/containers/"+item.ID+"/json", nil, &details)
+		status, err := d.do(ctx, http.MethodGet, dockerapi.InspectPath(item.Id), nil, &details)
 		if err != nil || status != http.StatusOK || !details.State.Running {
 			continue
 		}
 		if details.Config.Labels[velldManagedLabel] == "true" {
 			continue
 		}
-		for _, ep := range containerEndpoints(details, defaultPort, ownNetworks, inContainer) {
-			if ep == target {
+		for _, ep := range details.Endpoints(defaultPort, ownNetworks, inContainer, dockerapi.Upgrade) {
+			if dockerapi.NormalizeEndpoint(strings.TrimSpace(ep.Host), ep.Port) == target {
 				return &details, defaultPort, nil
 			}
 		}
@@ -266,7 +119,7 @@ func (d *dockerEngine) findContainerForConnection(ctx context.Context, conn *con
 
 func (d *dockerEngine) inspectContainer(ctx context.Context, id string) (*upgradeContainerInspect, error) {
 	var details upgradeContainerInspect
-	status, err := d.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, &details)
+	status, err := d.do(ctx, http.MethodGet, dockerapi.InspectPath(id), nil, &details)
 	if err != nil {
 		return nil, err
 	}
@@ -333,12 +186,8 @@ func (d *dockerEngine) connectNetwork(ctx context.Context, networkName, containe
 }
 
 func (d *dockerEngine) containerLogsTail(ctx context.Context, id string, tail int) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		fmt.Sprintf("http://docker/containers/%s/logs?stdout=true&stderr=true&tail=%d", id, tail), nil)
-	if err != nil {
-		return ""
-	}
-	resp, err := d.client.Do(req)
+	resp, err := dockerapi.Request(ctx, d.client, http.MethodGet,
+		fmt.Sprintf("/containers/%s/logs?stdout=true&stderr=true&tail=%d", id, tail), "", nil)
 	if err != nil {
 		return ""
 	}
@@ -589,29 +438,15 @@ func (d *dockerEngine) createUpgradedContainer(ctx context.Context, plan upgrade
 			return "", fmt.Errorf("create upgrade volume %s: %w", vol, err)
 		}
 	}
-	var created struct{ Id string }
-	path := "/containers/create"
-	if plan.containerName != "" {
-		path += "?name=" + url.QueryEscape(plan.containerName)
-	}
-	if _, err := d.do(ctx, http.MethodPost, path, plan.body, &created); err != nil {
+	id, err := d.createContainer(ctx, plan.containerName, plan.body)
+	if err != nil {
 		return "", err
 	}
 	for netName, aliases := range plan.extraNetworks {
-		if err := d.connectNetwork(ctx, netName, created.Id, aliases); err != nil {
-			d.remove(created.Id)
+		if err := d.connectNetwork(ctx, netName, id, aliases); err != nil {
+			d.remove(id)
 			return "", fmt.Errorf("connect container to network %s: %w", netName, err)
 		}
 	}
-	return created.Id, nil
-}
-
-// resolvePublishedPort returns the currently published host port for containerPort on c, or 0 if not published.
-func resolvePublishedPort(c *upgradeContainerInspect, containerPort int) int {
-	bindings := c.NetworkSettings.Ports[strconv.Itoa(containerPort)+"/tcp"]
-	if len(bindings) == 0 {
-		return 0
-	}
-	port, _ := strconv.Atoi(bindings[0].HostPort)
-	return port
+	return id, nil
 }
