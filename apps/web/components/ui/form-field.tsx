@@ -1,15 +1,13 @@
-import { Input, type InputProps } from "@cloudflare/kumo/components/input";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
-export function FormInput({ className, ...props }: InputProps) {
-  return (
-    <Input
-      {...props}
-      className={cn("block w-full min-w-0", className)}
-    />
-  );
+export function FormInput({
+  className,
+  ...props
+}: ComponentProps<typeof Input>) {
+  return <Input {...props} className={cn("block w-full min-w-0", className)} />;
 }
 
 export function FormField({

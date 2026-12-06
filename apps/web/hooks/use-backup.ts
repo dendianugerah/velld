@@ -45,7 +45,7 @@ export function useBackup(options?: GetBackupsParams, enabled = true) {
     };
   }
 
-  const { mutate: createBackup, isPending: isCreating } = useMutation(mutationOptions(
+  const { mutate: createBackup, isPending: isCreating, variables: creatingConnectionId } = useMutation(mutationOptions(
     saveBackup, "Backup started successfully", "Failed to start backup", backupAndConnectionKeys,
   ));
   const { mutate: createSchedule, isPending: isScheduling } = useMutation(mutationOptions(
@@ -59,7 +59,7 @@ export function useBackup(options?: GetBackupsParams, enabled = true) {
     disableBackupSchedule, "Backup schedule disabled successfully", "Failed to disable backup schedule", backupAndConnectionKeys,
   ));
 
-  const { mutate: downloadBackupFile, isPending: isDownloading } = useMutation({
+  const { mutate: downloadBackupFile, isPending: isDownloading, variables: downloadingBackup } = useMutation({
     mutationFn: async (backup: { id: string, path: string }) => {
       const blob = await downloadBackup(backup.id);
       const url = window.URL.createObjectURL(blob);
@@ -88,6 +88,7 @@ export function useBackup(options?: GetBackupsParams, enabled = true) {
   return {
     createBackup,
     isCreating,
+    creatingConnectionId,
     createSchedule,
     isScheduling,
     updateExistingSchedule,
@@ -96,6 +97,7 @@ export function useBackup(options?: GetBackupsParams, enabled = true) {
     isDisabling,
     downloadBackupFile,
     isDownloading,
+    downloadingBackupId: downloadingBackup?.id,
     restoreBackupToDatabase,
     isRestoring,
     deleteBackupById,

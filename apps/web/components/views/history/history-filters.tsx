@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "@/components/ui/select";
 import { Search } from "lucide-react";
 
 interface HistoryFiltersProps {
@@ -51,7 +51,7 @@ export function HistoryFilters({
         />
       </div>
 
-      <div className="grid grid-cols-2 items-center gap-2 rounded-xl border border-border bg-muted/30 p-2 sm:flex sm:flex-wrap">
+      <div className="grid grid-cols-1 items-center gap-2 rounded-xl border border-border bg-muted/30 p-2 min-[440px]:grid-cols-2 sm:flex sm:flex-wrap">
         <Select
           aria-label="Filter by date"
           value={dateRange}
@@ -59,17 +59,17 @@ export function HistoryFilters({
             if (value) onDateRangeChange(value);
           }}
           items={{
-            all: "All Time",
-            "24hours": "Last 24 Hours",
-            "7days": "Last 7 Days",
-            "30days": "Last 30 Days",
+            all: "All time",
+            "24hours": "Last 24 hours",
+            "7days": "Last 7 days",
+            "30days": "Last 30 days",
           }}
           className="w-full sm:w-[140px]"
         >
-          <Select.Option value="all">All Time</Select.Option>
-          <Select.Option value="24hours">Last 24 Hours</Select.Option>
-          <Select.Option value="7days">Last 7 Days</Select.Option>
-          <Select.Option value="30days">Last 30 Days</Select.Option>
+          <Select.Option value="all">All time</Select.Option>
+          <Select.Option value="24hours">Last 24 hours</Select.Option>
+          <Select.Option value="7days">Last 7 days</Select.Option>
+          <Select.Option value="30days">Last 30 days</Select.Option>
         </Select>
 
         <Select
@@ -79,7 +79,7 @@ export function HistoryFilters({
             if (value) onStatusChange(value);
           }}
           items={{
-            all: "All Status",
+            all: "All statuses",
             completed: "Completed",
             failed: "Failed",
             running: "Running",
@@ -87,7 +87,7 @@ export function HistoryFilters({
           }}
           className="w-full sm:w-[130px]"
         >
-          <Select.Option value="all">All Status</Select.Option>
+          <Select.Option value="all">All statuses</Select.Option>
           <Select.Option value="completed">Completed</Select.Option>
           <Select.Option value="failed">Failed</Select.Option>
           <Select.Option value="running">Running</Select.Option>

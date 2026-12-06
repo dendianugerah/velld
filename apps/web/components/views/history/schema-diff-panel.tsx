@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "@/components/ui/select";
 import { compareBackupSchema, getBackups } from "@/lib/api/backups";
 import type { BackupList } from "@/types/backup";
 import { copyRecoveryOutput, RecoveryAlert, useRecoveryRequest } from "../recovery-helpers";
@@ -86,13 +86,13 @@ export function SchemaDiffPanel({ backup }: { backup: BackupList }) {
       {sql === "" && <p role="status" className="text-sm">No differences in compared objects.</p>}
       {sql && <label className="block min-w-0 space-y-2 text-sm">
         <span>Migration SQL</span>
-        <textarea ref={output} readOnly value={sql} rows={16} spellCheck={false} className="w-full rounded-md border bg-muted p-4 font-mono text-xs leading-relaxed" />
+        <textarea ref={output} readOnly value={sql} rows={16} spellCheck={false} className="w-full min-w-0 rounded-lg border border-input bg-muted p-4 font-mono text-[16px] leading-relaxed focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring md:text-[14px]" />
       </label>}
       {copyStatus && <p role="status" className="text-xs text-muted-foreground">{copyStatus}</p>}
       <div className="flex flex-wrap gap-2">
         {sql && <Button variant="outline" onClick={copy}>Copy SQL</Button>}
         {sql && <Button variant="outline" onClick={download}>Download SQL</Button>}
-        <Button onClick={compare} disabled={pending || (mode === "backup" && !candidates.some(item => item.id === target))}>
+        <Button onClick={compare} loading={pending} disabled={pending || (mode === "backup" && !candidates.some(item => item.id === target))}>
           {pending ? "Comparing…" : "Compare"}
         </Button>
       </div>

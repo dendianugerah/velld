@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@cloudflare/kumo/components/button";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Button } from "@/components/ui/button";
+import { Surface } from "@/components/ui/surface";
+import { Select } from "@/components/ui/select";
 import { FormField } from "@/components/ui/form-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -171,7 +171,7 @@ export function AddConnectionForm({
             run(tested);
           }}
         >
-          <LayerCard className="form-surface p-5 shadow-none sm:p-6">
+          <Surface className="p-5 sm:p-6">
             <fieldset disabled={action.isPending} className="min-w-0 space-y-5">
               {isDocker && (
                 <FormField id="add-container" label="Docker container">
@@ -211,6 +211,7 @@ export function AddConnectionForm({
                       type="button"
                       variant="secondary"
                       disabled={discovery.isFetching}
+                      loading={discovery.isFetching}
                       onClick={() => void discovery.refetch()}
                     >
                       Scan again
@@ -284,7 +285,7 @@ export function AddConnectionForm({
                 )
               )}
             </fieldset>
-          </LayerCard>
+          </Surface>
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -308,6 +309,7 @@ export function AddConnectionForm({
               type="button"
               variant="secondary"
               disabled={!ready || action.isPending}
+              loading={action.isPending && !action.variables}
               onClick={() => run(false)}
             >
               {action.isPending && !action.variables
@@ -318,6 +320,7 @@ export function AddConnectionForm({
               type="submit"
               variant="primary"
               disabled={!ready || !tested || action.isPending}
+              loading={action.isPending && !!action.variables}
             >
               {action.isPending && action.variables
                 ? "Saving…"

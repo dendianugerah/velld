@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "@/components/ui/select";
 import { useConnections } from "@/hooks/use-connections";
 import { restoreBackup } from "@/lib/api/backups";
 import type { Backup } from "@/types/backup";
@@ -95,6 +95,7 @@ export function RestorePanel({ backup }: { backup: Backup }) {
         </p>
       )}
       <Button
+        loading={restore.isPending}
         disabled={
           !selected || !confirmed || restore.isPending || restore.isSuccess
         }

@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import {
   FormField,
   FormFieldGroup,
@@ -323,6 +323,7 @@ export function S3StorageSettings() {
                 variant="secondary"
                 onClick={handleTest}
                 disabled={busy || !canSubmit}
+                loading={isTesting}
               >
                 {isTesting ? "Testing…" : "Test connection"}
               </Button>

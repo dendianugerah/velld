@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "@/components/ui/button";
 import { FormFieldGroup, FormFieldRow } from "@/components/ui/form-field";
 import { Mail, Webhook } from "lucide-react";
 import { useSettings } from "@/hooks/use-settings";

@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { Button as IconButton, buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DatabaseMark } from "@/components/ui/database-mark";
 import { useConnection, useConnections } from "@/hooks/use-connections";
@@ -44,6 +43,7 @@ export function ConnectionDetail({ id }: { id: string }) {
   const list = useConnections();
   const { createBackup, isCreating } = useBackup(undefined, false);
   const [deleting, setDeleting] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
   const state = connectionDetailState(detail, list.connections);
   const connection = state.kind === "ready" ? state.connection : undefined;
   const isD1 = connection?.type === "d1";
@@ -83,6 +83,7 @@ export function ConnectionDetail({ id }: { id: string }) {
             <Button
               variant="secondary"
               disabled={detail.isFetching}
+              loading={detail.isFetching}
               onClick={() => detail.refetch()}
             >
               Try again
@@ -100,6 +101,7 @@ export function ConnectionDetail({ id }: { id: string }) {
               <Button
                 variant="secondary"
                 disabled={detail.isFetching}
+                loading={detail.isFetching}
                 onClick={() => detail.refetch()}
               >
                 Try again
@@ -122,11 +124,7 @@ export function ConnectionDetail({ id }: { id: string }) {
                 </p>
               </div>
             </div>
-            <Button
-              className="tactile-button"
-              onClick={() => createBackup(id)}
-              disabled={isCreating}
-            >
+            <Button onClick={() => createBackup(id)} loading={isCreating}>
               {isCreating ? "Starting backup…" : "Back up now"}
             </Button>
           </header>
@@ -310,17 +308,15 @@ export function ConnectionDetail({ id }: { id: string }) {
                 )}
               </dl>
             </div>
-            <div className="flex flex-col justify-between gap-4 border-t pt-7 sm:flex-row sm:items-center">
-              <div>
-                <h3 className="text-sm font-semibold">Delete connection</h3>
-              </div>
-              <IconButton
-                variant="outline"
+            <div className="border-t pt-6">
+              <Button
+                ref={deleteTrigger}
+                variant="destructive-outline"
                 onClick={() => setDeleting(true)}
-                className="w-fit text-destructive"
+                className="w-fit"
               >
-                Delete connection…
-              </IconButton>
+                Delete connection
+              </Button>
             </div>
           </section>
           {deleting && (
@@ -328,6 +324,10 @@ export function ConnectionDetail({ id }: { id: string }) {
               connection={state.connection}
               onClose={() => setDeleting(false)}
               onDeleted={() => router.push("/connections")}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                deleteTrigger.current?.focus();
+              }}
             />
           )}
         </div>

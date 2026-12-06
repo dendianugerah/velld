@@ -15,20 +15,21 @@ import { AlertCircle, Cloud } from "lucide-react";
 import { useConnections } from "@/hooks/use-connections";
 import { useSettings } from "@/hooks/use-settings";
 import type { Connection } from "@/types/connection";
-import { useState } from "react";
-import { useEffect } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { typeLabels } from "@/types/base";
 
 interface DeleteConnectionDialogProps {
   connection: Connection | null;
   onClose: () => void;
   onDeleted?: () => void;
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>["onCloseAutoFocus"];
 }
 
 export function DeleteConnectionDialog({
   connection,
   onClose,
   onDeleted,
+  onCloseAutoFocus,
 }: DeleteConnectionDialogProps) {
   const { removeConnection, isDeleting } = useConnections();
   const { settings } = useSettings();
@@ -58,7 +59,7 @@ export function DeleteConnectionDialog({
         if (!isDeleting) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertCircle className="h-5 w-5 text-destructive" />
@@ -109,7 +110,7 @@ export function DeleteConnectionDialog({
           <Button
             variant="destructive"
             onClick={handleDelete}
-            disabled={isDeleting}
+            loading={isDeleting}
           >
             {isDeleting ? "Deleting…" : "Delete connection"}
           </Button>

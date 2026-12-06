@@ -42,6 +42,9 @@ export function PointInTimeRecoveryDialog({
   const [target, setTarget] = useState("");
   const [recovered, setRecovered] = useState<BackupBranch | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [operation, setOperation] = useState<"prepare" | "restore" | "remove">(
+    "prepare",
+  );
   const { pending, error, setError, run } = useRecoveryRequest(endpoint);
   const { data: status, setData: setStatus } = useInitialRecoveryData(
     endpoint,
@@ -51,6 +54,7 @@ export function PointInTimeRecoveryDialog({
   );
 
   function remove() {
+    setOperation("remove");
     return run(
       recoveryFailure,
       (signal) => apiRequest(endpoint, { method: "DELETE", signal }),
@@ -63,6 +67,7 @@ export function PointInTimeRecoveryDialog({
   }
 
   function prepare() {
+    setOperation("prepare");
     return run(
       recoveryFailure,
       (signal) =>
@@ -81,6 +86,7 @@ export function PointInTimeRecoveryDialog({
       setError("Choose a valid timestamp.");
       return;
     }
+    setOperation("restore");
     return run(
       recoveryFailure,
       (signal) =>
@@ -114,6 +120,9 @@ export function PointInTimeRecoveryDialog({
         status && (
           <Button
             disabled={pending || (!!status.from && !target)}
+            loading={
+              pending && operation === (status.from ? "restore" : "prepare")
+            }
             onClick={status.from ? restore : prepare}
           >
             {status.from ? "Restore copy" : "Create baseline"}
@@ -131,7 +140,7 @@ export function PointInTimeRecoveryDialog({
             id="pitr-connection"
             value={recovered.connection_string}
             readOnly
-            className="font-mono text-xs"
+            className="font-mono"
             onFocus={(event) => event.currentTarget.select()}
           />
           <p className="text-sm text-muted-foreground">
@@ -171,6 +180,7 @@ export function PointInTimeRecoveryDialog({
                 size="sm"
                 disabled={pending}
                 onClick={prepare}
+                loading={pending && operation === "prepare"}
               >
                 Archive new logs
               </Button>
@@ -201,6 +211,7 @@ export function PointInTimeRecoveryDialog({
                   size="sm"
                   disabled={pending}
                   onClick={remove}
+                  loading={pending && operation === "remove"}
                 >
                   Remove baseline
                 </Button>

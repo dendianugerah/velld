@@ -96,7 +96,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
         <h2 className="text-lg font-semibold tracking-tight">
           Open a test database
         </h2>
-        <Button onClick={create} disabled={pending}>
+        <Button onClick={create} loading={pending}>
           {pending ? "Opening…" : "Open database"}
         </Button>
       </div>
@@ -114,6 +114,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
             variant="outline"
             size="sm"
             disabled={loadingList}
+            loading={loadingList}
             onClick={() => {
               setLoadingList(true);
               void loadActive();
@@ -138,7 +139,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
             id="branch-connection"
             ref={connection}
             readOnly
-            className="font-mono text-xs"
+            className="font-mono"
             value={branch.connection_string}
           />
           <p className="text-xs text-muted-foreground">
@@ -181,7 +182,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
                     </div>
                     {!isConfirming && (
                       <Button
-                        variant="destructive"
+                        variant="destructive-outline"
                         size="sm"
                         disabled={isDeleting}
                         onClick={() => setConfirmDeleteId(item.id)}
@@ -209,6 +210,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
                           variant="destructive"
                           size="sm"
                           disabled={isDeleting}
+                          loading={isDeleting}
                           onClick={() => handleDelete(item.id)}
                         >
                           {isDeleting ? "Deleting…" : "Confirm delete"}

@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import type { InputProps } from "@cloudflare/kumo/components/input";
+import type { ComponentProps, ReactNode } from "react";
+import { Surface } from "@/components/ui/surface";
+import { Input } from "@/components/ui/input";
 import { FormField, FormInput } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -71,9 +71,9 @@ export function SettingsCard({
   children: ReactNode;
 }) {
   return (
-    <LayerCard className="form-surface mt-5 shadow-none">
+    <Surface className="mt-5">
       <div className={cn("space-y-6 p-5 sm:p-6", className)}>{children}</div>
-    </LayerCard>
+    </Surface>
   );
 }
 
@@ -120,7 +120,12 @@ export function SettingsInput({
   hint,
   env,
   ...props
-}: InputProps & { id: string; label: string; hint?: string; env?: boolean }) {
+}: ComponentProps<typeof Input> & {
+  id: string;
+  label: string;
+  hint?: string;
+  env?: boolean;
+}) {
   return (
     <FormField
       id={id}

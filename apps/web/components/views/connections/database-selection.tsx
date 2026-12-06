@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   discoverDatabases,
@@ -163,6 +163,7 @@ export function DatabaseSelection({ connection }: { connection: Connection }) {
           )}
           <div className="flex flex-wrap gap-3">
             <Button
+              loading={save.isPending}
               disabled={
                 save.isPending ||
                 discovery.isFetching ||

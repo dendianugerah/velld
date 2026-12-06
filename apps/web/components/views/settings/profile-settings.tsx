@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "@/components/ui/button";
 import { Bell, Cloud, LogOut, UserRound } from "lucide-react";
 import { useProfile } from "@/hooks/use-profile";
 import { logout } from "@/lib/helper";

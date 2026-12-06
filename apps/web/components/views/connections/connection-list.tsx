@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Search, Plus } from "lucide-react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { PageHeader } from "@/components/layout/page-header";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buttonVariants } from "@/components/ui/button";
 import { useConnections } from "@/hooks/use-connections";
@@ -106,11 +106,6 @@ export function ConnectionsList() {
           <h2 className="text-xl font-semibold tracking-[-0.035em]">
             {connections?.length ? "No matches" : "No connections yet"}
           </h2>
-          {!connections?.length && (
-            <p className="mt-2 text-[13px] text-muted-foreground">
-              Connect a database to start backing it up.
-            </p>
-          )}
           <div className="mt-5">
             {connections?.length ? (
               <Button

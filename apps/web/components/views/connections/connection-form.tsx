@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, type ChangeEvent } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { Select } from "@cloudflare/kumo/components/select";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { Surface } from "@/components/ui/surface";
 import { ChevronDown, Link2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FormField as Field } from "@/components/ui/form-field";
@@ -134,7 +134,7 @@ export function ConnectionForm({
             {...text("name")}
           />
         </div>
-        <LayerCard className="form-surface p-5 shadow-none sm:p-6">
+        <Surface className="p-5 sm:p-6">
           <section aria-label="Connection details" className="space-y-5">
             {connection && !isD1 && !isSQLite && (
               <SegmentedControl
@@ -387,7 +387,7 @@ export function ConnectionForm({
                           rows={6}
                           spellCheck={false}
                           {...text("ssh_private_key")}
-                          className="w-full rounded-lg border border-input bg-card p-3 font-mono text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                          className="w-full min-w-0 rounded-lg border border-input bg-card p-3 font-mono text-[16px] text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring md:text-[14px]"
                         />
                       </Field>
                     )}
@@ -396,7 +396,7 @@ export function ConnectionForm({
               </div>
             </details>
           )}
-        </LayerCard>
+        </Surface>
       </fieldset>
       {error && (
         <p
@@ -415,7 +415,7 @@ export function ConnectionForm({
         >
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+          <Button type="submit" variant="primary" loading={save.isPending}>
           {save.isPending
             ? "Testing and saving…"
             : connection

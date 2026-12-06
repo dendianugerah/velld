@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Clock3 } from "lucide-react";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Surface } from "@/components/ui/surface";
 import { DatabaseMark } from "@/components/ui/database-mark";
 import { typeLabels } from "@/types/base";
 import { connectionTime, scheduleLabel } from "../connection-utils";
@@ -31,7 +31,7 @@ export function ConnectionsTable({
   const SortIcon = ascending ? ArrowUp : ArrowDown;
 
   return (
-    <LayerCard className="data-surface shadow-none">
+    <Surface className="data-surface">
       <div className="table-heading hidden grid-cols-[minmax(0,1fr)_150px_150px] items-center gap-4 border-b px-5 py-3 md:grid">
         <button
           type="button"
@@ -97,6 +97,6 @@ export function ConnectionsTable({
           </div>
         );
       })}
-    </LayerCard>
+    </Surface>
   );
 }

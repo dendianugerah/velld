@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Button } from "@cloudflare/kumo/components/button";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Button } from "@/components/ui/button";
+import { Surface } from "@/components/ui/surface";
 import { BackupStatus } from "@/components/ui/backup-status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBackup } from "@/hooks/use-backup";
@@ -32,7 +32,7 @@ export function ConnectionBackups({ connectionId }: { connectionId: string }) {
           View backup history
         </Link>
       </div>
-      <LayerCard className="data-surface shadow-none">
+      <Surface className="data-surface">
         {isLoading ? (
           <div className="space-y-4 p-5" aria-label="Loading backups">
             <Skeleton className="h-10 w-full" />
@@ -78,7 +78,7 @@ export function ConnectionBackups({ connectionId }: { connectionId: string }) {
             No backups for this connection yet.
           </p>
         )}
-      </LayerCard>
+      </Surface>
     </section>
   );
 }

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { ChevronRight, Download, X } from "lucide-react";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Surface } from "@/components/ui/surface";
 import { useBackup } from "@/hooks/use-backup";
 import { useConnections } from "@/hooks/use-connections";
 import { backupDatabaseName } from "@/lib/backup-display";
@@ -41,6 +41,7 @@ export function HistoryList() {
     isPlaceholderData,
     downloadBackupFile,
     isDownloading,
+    downloadingBackupId,
   } = useBackup({
     page,
     search,
@@ -118,7 +119,7 @@ export function HistoryList() {
           <X aria-hidden="true" />
         </Button>
       )}
-      <LayerCard className="data-surface shadow-none">
+      <Surface className="data-surface">
         <div className="table-heading hidden grid-cols-[minmax(0,1fr)_94px_130px_150px] gap-4 border-b px-5 py-3 xl:grid">
           <span>Database</span>
           <span>Backup status</span>
@@ -222,6 +223,9 @@ export function HistoryList() {
                         aria-label={`Download ${filename}`}
                         title="Download backup"
                         disabled={isDownloading}
+                        loading={
+                          isDownloading && downloadingBackupId === backup.id
+                        }
                         onClick={() => downloadBackupFile(backup)}
                       >
                         <Download aria-hidden="true" />
@@ -234,7 +238,7 @@ export function HistoryList() {
           ) : invalidRows === 0 ? (
             <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
               <BackupIllustration className="mb-1 w-[160px] max-w-full" />
-              <h2 className="text-lg font-semibold tracking-tight">
+              <h2 className="text-xl font-semibold tracking-tight">
                 {active ? "No matching backups" : "No backups yet"}
               </h2>
               {!active && (
@@ -248,7 +252,7 @@ export function HistoryList() {
             </div>
           ) : null}
         </div>
-      </LayerCard>
+      </Surface>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p role="status" className="text-xs text-muted-foreground">
           {isFetching

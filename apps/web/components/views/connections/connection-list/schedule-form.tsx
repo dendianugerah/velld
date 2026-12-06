@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -231,7 +231,7 @@ export function ScheduleForm({ connection }: { connection: Connection }) {
         </p>
       )}
       <div className="flex justify-end pt-2">
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" loading={save.isPending}>
           {save.isPending ? "Saving…" : "Save schedule"}
         </Button>
       </div>

@@ -5,8 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, ChevronRight, Download } from "lucide-react";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { Button as KumoButton } from "@cloudflare/kumo/components/button";
+import { Surface } from "@/components/ui/surface";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Button } from "@/components/ui/button";
 import {
@@ -153,7 +152,7 @@ export function BackupDetail({ id }: { id: string }) {
         <div className="flex min-w-0 items-center gap-3">
           <DatabaseMark type={backup.database_type} />
           <div className="min-w-0">
-            <h1 className="break-words text-[22px] font-semibold tracking-[-0.035em]">
+            <h1 className="break-words text-2xl font-semibold tracking-[-0.035em]">
               {databaseName || backup.connection_name || "Backup"}
             </h1>
             <p className="mt-1.5 break-words text-xs text-muted-foreground">
@@ -171,32 +170,32 @@ export function BackupDetail({ id }: { id: string }) {
         {complete && (
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {canRestore && (
-              <KumoButton
+              <Button
                 variant="primary"
-                className="tactile-button"
                 aria-expanded={view === "restore"}
                 aria-controls="restore-backup"
                 onClick={() => changeView("restore")}
               >
                 Restore
-              </KumoButton>
+              </Button>
             )}
-            <KumoButton
+            <Button
               variant="secondary"
               disabled={isDownloading}
+              loading={isDownloading}
               onClick={() => downloadBackupFile(backup)}
             >
               <Download aria-hidden="true" className="h-4 w-4" />
               {isDownloading ? "Downloading…" : "Download"}
-            </KumoButton>
+            </Button>
             {more.length > 0 && (
               <DropdownMenu>
                 <DropdownMenu.Trigger
                   render={
-                    <KumoButton variant="secondary">
+                    <Button variant="secondary">
                       Advanced
                       <ChevronDown aria-hidden="true" className="size-4" />
-                    </KumoButton>
+                    </Button>
                   }
                 />
                 <DropdownMenu.Content align="end">
@@ -223,7 +222,7 @@ export function BackupDetail({ id }: { id: string }) {
         </p>
       )}
       <section aria-label="Backup overview">
-        <LayerCard className="data-surface shadow-none">
+        <Surface className="data-surface">
           <dl className="grid grid-cols-2 gap-5 bg-muted/35 p-5 sm:grid-cols-4 sm:p-6">
             <div>
               <dt className="mb-1.5 text-xs text-muted-foreground">
@@ -291,7 +290,7 @@ export function BackupDetail({ id }: { id: string }) {
               ))}
             </dl>
           )}
-        </LayerCard>
+        </Surface>
       </section>
       {canRestore && (
         <section
@@ -329,9 +328,8 @@ export function BackupDetail({ id }: { id: string }) {
       <div className="mt-5 flex justify-end">
         <Button
           ref={deleteTrigger}
-          variant="ghost"
+          variant="destructive-outline"
           size="sm"
-          className="text-destructive"
           onClick={() => {
             setDeleteError("");
             setDeleting(true);
@@ -375,7 +373,7 @@ export function BackupDetail({ id }: { id: string }) {
             </Button>
             <Button
               variant="destructive"
-              disabled={isDeleting}
+              loading={isDeleting}
               onClick={() =>
                 deleteBackupById(id, {
                   onSuccess: () => router.push(back),

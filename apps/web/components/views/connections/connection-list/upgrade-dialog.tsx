@@ -60,7 +60,7 @@ export function UpgradeDialog({
       closeDisabled={pending}
       finished={!!result}
       actions={info?.supported && !result && (
-        <Button onClick={runUpgrade} disabled={pending || !nextImage}>
+        <Button onClick={runUpgrade} disabled={pending || !nextImage} loading={pending}>
           {pending ? "Upgrading…" : "Upgrade safely"}
         </Button>
       )}
@@ -85,7 +85,7 @@ export function UpgradeDialog({
               </label>
               <Input
                 id="upgrade-target-image"
-                className="font-mono text-xs"
+                className="font-mono"
                 placeholder={
                   placeholderByType[connection.type] ?? "postgres:16-alpine"
                 }

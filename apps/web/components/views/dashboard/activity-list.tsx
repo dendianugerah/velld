@@ -9,7 +9,6 @@ import {
   HardDrive,
   RotateCw,
 } from "lucide-react";
-import { Button as KumoButton } from "@cloudflare/kumo/components/button";
 import { formatDistanceToNow, isValid, parseISO } from "date-fns";
 import { useBackup } from "@/hooks/use-backup";
 import { useConnections } from "@/hooks/use-connections";
@@ -45,8 +44,10 @@ export function ActivityList() {
     refetch: refetchBackups,
     createBackup,
     isCreating,
+    creatingConnectionId,
     downloadBackupFile,
     isDownloading,
+    downloadingBackupId,
   } = useBackup();
   const {
     connections,
@@ -161,9 +162,9 @@ export function ActivityList() {
               className="data-surface flex flex-wrap items-center justify-between gap-4 p-5 text-sm"
             >
               <p>Couldn’t load connections.</p>
-              <KumoButton variant="secondary" onClick={() => refetch()}>
+              <Button variant="secondary" onClick={() => refetch()}>
                 Try again
-              </KumoButton>
+              </Button>
             </div>
           ) : connections?.length ? (
             <div className="data-surface">
@@ -210,18 +211,18 @@ export function ActivityList() {
                     size="sm"
                     className="col-start-2 row-start-2 h-8 justify-self-end bg-card px-2.5 text-[11px] md:col-auto md:row-auto"
                     disabled={isCreating}
+                    loading={
+                      isCreating && creatingConnectionId === connection.id
+                    }
                     onClick={() => createBackup(connection.id)}
                     aria-label={`Back up ${connection.name} now`}
                   >
-                    <RotateCw
-                      className={
-                        isCreating
-                          ? "!h-3 !w-3 animate-spin motion-reduce:animate-none"
-                          : "!h-3 !w-3"
-                      }
-                      aria-hidden="true"
-                    />
-                    {isCreating ? "Starting…" : "Back up"}
+                    {!(
+                      isCreating && creatingConnectionId === connection.id
+                    ) && <RotateCw aria-hidden="true" />}
+                    {isCreating && creatingConnectionId === connection.id
+                      ? "Starting…"
+                      : "Back up"}
                   </Button>
                 </div>
               ))}
@@ -284,12 +285,9 @@ export function ActivityList() {
                   className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm"
                 >
                   <p>Couldn’t load backups.</p>
-                  <KumoButton
-                    variant="secondary"
-                    onClick={() => refetchBackups()}
-                  >
+                  <Button variant="secondary" onClick={() => refetchBackups()}>
                     Try again
-                  </KumoButton>
+                  </Button>
                 </div>
               ) : recent.length ? (
                 recent.map((backup) => {
@@ -337,6 +335,9 @@ export function ActivityList() {
                             className="h-8 w-8 text-muted-foreground"
                             aria-label={`Download ${filename}`}
                             disabled={isDownloading}
+                            loading={
+                              isDownloading && downloadingBackupId === backup.id
+                            }
                             onClick={() => downloadBackupFile(backup)}
                           >
                             <ArrowDownToLine

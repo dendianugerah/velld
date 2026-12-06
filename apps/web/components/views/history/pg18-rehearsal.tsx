@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "@/components/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPG18Report } from "@/lib/api/backups";
 import { recoveryError } from "./recovery-error";
@@ -34,7 +34,7 @@ export function PG18Rehearsal({ backupId }: { backupId: string }) {
   return (
     <section aria-labelledby="pg18-heading" className="space-y-4">
       <h2 id="pg18-heading" className="text-lg font-semibold tracking-tight">Check an upgrade</h2>
-      <Button type="button" variant="primary" onClick={() => start.mutate()} disabled={running || reportQuery.isPending}>
+      <Button type="button" variant="primary" onClick={() => start.mutate()} disabled={running || reportQuery.isPending} loading={running}>
         {running ? "Checking…" : "Run check"}
       </Button>
       {start.isError && <p role="alert" className="break-words text-sm text-destructive">{recoveryError(start.error, "Couldn’t start the upgrade check.")}</p>}

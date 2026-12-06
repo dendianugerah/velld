@@ -79,7 +79,7 @@ export function LoginForm() {
         {isPending ? "Signing in…" : ""}
       </p>
 
-      <Button className="h-10 w-full" type="submit" disabled={isPending}>
+      <Button className="h-10 w-full" type="submit" loading={isPending}>
         {isPending ? "Signing in..." : "Sign in"}
       </Button>
     </form>
