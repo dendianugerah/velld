@@ -11,7 +11,7 @@ docker compose -f docker-compose.prebuilt.yml logs --tail=100 api web
 curl -fsS http://localhost:8080/health
 ```
 
-Use your own Compose file flags if they differ. For secret errors, replace placeholders with generated values. `ENCRYPTION_KEY` is exactly 64 hexadecimal characters; do not put literal `$(openssl rand -hex 32)` in `.env`. Don't rotate the key to fix startup: the original key is needed to decrypt saved credentials. On a fresh SQLite database set both admin variables. Editing them does not reset a previous login.
+Use your own Compose file flags if they differ. On a fresh install, replace secret placeholders with generated values. `ENCRYPTION_KEY` is exactly 64 hexadecimal characters; do not put literal `$(openssl rand -hex 32)` in `.env`. For an existing install, recover the original key: replacing it does not re-encrypt saved credentials. See [instance recovery](/docs/installation#back-up-and-restore-a-velld-instance). On a fresh SQLite database set both admin variables. Editing them does not reset a previous login.
 
 If the UI opens but cannot reach the API, check `NEXT_PUBLIC_API_URL` **from the browser's machine**. Don't use `http://api:8080` in a browser or an HTTP API from an HTTPS page. If host ports 3000 or 8080 are taken, change the host-side mapping and update the public API URL if its port changed.
 
@@ -43,4 +43,8 @@ Use **Settings → Storage → Test connection** with the intended credentials a
 
 Check the account ID (32 hexadecimal characters), database ID (UUID), and API token permissions for that account's D1 database. The API must reach `api.cloudflare.com` and the export download URL. D1 uses a Cloudflare API token; R2 storage uses S3 access keys.
 
-When reporting an issue, include the Velld image tag or Git ref, database engine and version, and the relevant API or restore-check error. Redact passwords, tokens, and connection strings.
+## Report an issue
+
+For suspected vulnerabilities, follow the [security policy](https://github.com/dendianugerah/velld/blob/dendi/develop/SECURITY.md) and report privately. Do not open a public issue.
+
+For other problems, use [GitHub Issues](https://github.com/dendianugerah/velld/issues/new/choose). Include the Velld image tag or Git ref, database engine and version, and the relevant API or restore-check error. Redact passwords, tokens, and connection strings.
