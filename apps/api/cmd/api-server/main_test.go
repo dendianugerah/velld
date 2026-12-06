@@ -4,9 +4,28 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestRunRejectsBlankAdminOnFirstStartup(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("DB_PATH", filepath.Join(dir, "velld.db"))
+	t.Setenv("JWT_SECRET", strings.Repeat("test-signing-material", 2))
+	t.Setenv("ENCRYPTION_KEY", strings.Repeat("ab", 32))
+	t.Setenv("ADMIN_USERNAME_CREDENTIAL", "")
+	t.Setenv("ADMIN_PASSWORD_CREDENTIAL", "")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "ADMIN_USERNAME_CREDENTIAL and ADMIN_PASSWORD_CREDENTIAL are required to bootstrap an empty user database") {
+		t.Fatalf("first startup with no admin credentials returned %v", err)
+	}
+}
 
 func TestHTTPServerConfiguration(t *testing.T) {
 	server := newHTTPServer(http.NotFoundHandler())
