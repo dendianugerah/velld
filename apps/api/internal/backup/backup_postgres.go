@@ -9,13 +9,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
 )
 
@@ -58,12 +56,10 @@ func (s *BackupService) verifyPostgresVersion(ctx context.Context, conn *connect
 	if err != nil {
 		return fmt.Errorf("read pg_dump version: %w: %s", err, strings.TrimSpace(string(clientVersion)))
 	}
-	psqlDir := s.findDatabaseRestorePath("postgresql")
-	if psqlDir == "" {
+	probe := postgresCmd("psql", conn, "-X", "-Atq", "-c", "SHOW server_version_num")
+	if probe == nil {
 		return fmt.Errorf("psql not found; install PostgreSQL client tools to check server compatibility")
 	}
-	psql := filepath.Join(psqlDir, common.GetPlatformExecutableName(restoreTools["postgresql"]))
-	probe := postgresCmd(psql, conn, "-X", "-Atq", "-c", "SHOW server_version_num")
 	serverVersion, err := boundedOutput(operationCommand(ctx, probe), false)
 	if err != nil {
 		return fmt.Errorf("read PostgreSQL server version: %w: %s", err, strings.TrimSpace(string(serverVersion)))

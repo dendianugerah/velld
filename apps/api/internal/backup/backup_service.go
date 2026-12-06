@@ -195,37 +195,32 @@ func (s *BackupService) createBackupAttempt(ctx context.Context, conn *connectio
 	return backup, syncErr
 }
 
-func (s *BackupService) runDump(conn *connection.StoredConnection, path string) error {
-	return s.runDumpContext(context.Background(), conn, path)
-}
-
 func (s *BackupService) runDumpContext(ctx context.Context, conn *connection.StoredConnection, path string) error {
-	if conn.Type != "d1" && conn.Type != "sqlite" {
-		if err := validateToolConnection(conn); err != nil {
-			return err
-		}
-	}
-	var cmd *exec.Cmd
 	switch conn.Type {
 	case "d1":
 		return writeD1Backup(ctx, conn, path)
 	case "sqlite":
 		return writeSQLiteBackup(ctx, conn, path)
+	}
+	if err := validateToolConnection(conn); err != nil {
+		return err
+	}
+	var cmd *exec.Cmd
+	switch conn.Type {
 	case "postgresql":
-		cmd = s.createPgDumpCmd(conn)
-		if cmd != nil {
-			if err := s.verifyPostgresVersion(ctx, conn, cmd); err != nil {
-				return err
-			}
-			return writePostgresBackup(operationCommand(ctx, cmd), path)
+		if cmd = s.createPgDumpCmd(conn); cmd == nil {
+			break
 		}
+		if err := s.verifyPostgresVersion(ctx, conn, cmd); err != nil {
+			return err
+		}
+		return writePostgresBackup(operationCommand(ctx, cmd), path)
 	case "mysql", "mariadb":
 		cmd = s.createMySQLDumpCmd(conn, path)
 	case "mongodb":
 		var cleanup func()
 		var err error
-		cmd, cleanup, err = s.createMongoDumpCmd(conn, path)
-		if err != nil {
+		if cmd, cleanup, err = s.createMongoDumpCmd(conn, path); err != nil {
 			return err
 		}
 		defer cleanup()

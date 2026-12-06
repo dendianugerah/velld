@@ -57,7 +57,7 @@ printf '%s' '`+sql+`'
 	path := filepath.Join(dir, "backup.sql.gz")
 	conn := &connection.StoredConnection{Type: "postgresql", Host: "localhost", Port: 5432, DatabaseName: "example"}
 	s := &BackupService{}
-	if err := s.runDump(conn, path); err == nil || !strings.Contains(err.Error(), "version mismatch") {
+	if err := s.runDumpContext(t.Context(), conn, path); err == nil || !strings.Contains(err.Error(), "version mismatch") {
 		t.Fatalf("got %v, want version mismatch error", err)
 	}
 	for _, missing := range []string{started, path} {
@@ -67,7 +67,7 @@ printf '%s' '`+sql+`'
 	}
 
 	writeTestClient(t, dir, "psql", "#!/bin/sh\nprintf '150016\\n'\n")
-	if err := s.runDump(conn, path); err != nil {
+	if err := s.runDumpContext(t.Context(), conn, path); err != nil {
 		t.Fatal(err)
 	}
 	compressed, err := os.ReadFile(path)
