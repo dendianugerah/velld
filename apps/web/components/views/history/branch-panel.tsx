@@ -11,18 +11,17 @@ import {
   type TestDatabase,
 } from "@/lib/api/backups";
 import type { BackupList } from "@/types/backup";
+import { copyRecoveryOutput, RecoveryAlert, useRecoveryRequest } from "../recovery-helpers";
 import { recoveryError } from "./recovery-error";
 
 export function BranchPanel({ backup }: { backup: BackupList }) {
   const [branch, setBranch] = useState<BackupBranch | null>(null);
   const [active, setActive] = useState<TestDatabase[]>([]);
   const [loadingList, setLoadingList] = useState(true);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+  const { error, setError, pending, run } = useRecoveryRequest(backup.id);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
-  const request = useRef<AbortController | null>(null);
   const connection = useRef<HTMLInputElement>(null);
 
   const loadActive = useCallback(async (signal?: AbortSignal) => {
@@ -43,28 +42,17 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
     setConfirmDeleteId(null);
     setError("");
     void loadActive(controller.signal);
-    return () => {
-      controller.abort();
-      request.current?.abort();
-    };
-  }, [backup.id, loadActive]);
+    return () => controller.abort();
+  }, [loadActive, setError]);
 
-  async function create() {
-    const controller = new AbortController();
-    request.current = controller;
-    setError("");
+  function create() {
     setCopyStatus("");
-    setPending(true);
-    try {
-      const created = await createBackupBranch(backup.id, controller.signal);
-      setBranch(created);
-      await loadActive();
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setError(recoveryError(err, "Couldn’t open a test database."));
-    } finally {
-      if (!controller.signal.aborted) setPending(false);
-    }
+    return run("Couldn’t open a test database.",
+      signal => createBackupBranch(backup.id, signal),
+      (created, signal) => {
+        setBranch(created);
+        return loadActive(signal);
+      });
   }
 
   async function handleDelete(id: string) {
@@ -74,24 +62,17 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
       await deleteTestDatabase(id);
       setConfirmDeleteId(null);
       if (branch?.id === id) setBranch(null);
-      await loadActive();
     } catch (err) {
       setError(recoveryError(err, "Couldn’t delete the test database."));
-      await loadActive();
     } finally {
+      await loadActive();
       setDeletingId(null);
     }
   }
 
   async function copy() {
     if (!branch) return;
-    try {
-      await navigator.clipboard.writeText(branch.connection_string);
-      setCopyStatus("Copied");
-    } catch {
-      connection.current?.select();
-      setCopyStatus("Clipboard unavailable. Copy the selected text manually.");
-    }
+    setCopyStatus(await copyRecoveryOutput(branch.connection_string, connection, "Copied"));
   }
 
   return (
@@ -103,11 +84,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
         </Button>
       </div>
 
-      {error && (
-        <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <RecoveryAlert preserveWhitespace>{error}</RecoveryAlert>}
 
       {branch && (
         <div className="min-w-0 space-y-2 rounded-md border p-3">
@@ -120,11 +97,8 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
             </Button>
           </div>
           <Input
-            id="branch-connection"
-            ref={connection}
-            className="font-mono text-xs"
-            readOnly
-            value={branch.connection_string}
+            id="branch-connection" ref={connection} readOnly
+            className="font-mono text-xs" value={branch.connection_string}
           />
           <p className="text-xs text-muted-foreground">
             Partially masked · Expires {new Date(branch.expires_at).toLocaleString()}
@@ -161,9 +135,7 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
                     </div>
                     {!isConfirming && (
                       <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={isDeleting}
+                        variant="destructive" size="sm" disabled={isDeleting}
                         onClick={() => setConfirmDeleteId(item.id)}
                       >
                         {needsRetry ? "Retry delete" : "Delete test database"}
@@ -177,17 +149,13 @@ export function BranchPanel({ backup }: { backup: BackupList }) {
                       </span>
                       <div className="flex gap-2">
                         <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={isDeleting}
+                          variant="outline" size="sm" disabled={isDeleting}
                           onClick={() => setConfirmDeleteId(null)}
                         >
                           Cancel
                         </Button>
                         <Button
-                          variant="destructive"
-                          size="sm"
-                          disabled={isDeleting}
+                          variant="destructive" size="sm" disabled={isDeleting}
                           onClick={() => handleDelete(item.id)}
                         >
                           {isDeleting ? "Deleting…" : "Confirm delete"}

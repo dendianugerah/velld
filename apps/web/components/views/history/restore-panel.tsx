@@ -8,6 +8,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { useConnections } from "@/hooks/use-connections";
 import { restoreBackup } from "@/lib/api/backups";
 import type { Backup } from "@/types/backup";
+import { RecoveryAlert } from "../recovery-helpers";
 import { recoveryError } from "./recovery-error";
 
 export function RestorePanel({ backup }: { backup: Backup }) {
@@ -32,9 +33,7 @@ export function RestorePanel({ backup }: { backup: Backup }) {
 
   return (
     <div className="space-y-5">
-      <h2 className="text-lg font-semibold tracking-tight">
-        Restore to a database
-      </h2>
+      <h2 className="text-lg font-semibold tracking-tight">Restore to a database</h2>
       {error ? (
         <div role="alert" className="space-y-2 text-sm">
           <p>{recoveryError(error, "Couldn’t load target connections.")}</p>
@@ -46,22 +45,16 @@ export function RestorePanel({ backup }: { backup: Backup }) {
         <div className="max-w-lg space-y-2 text-sm">
           <span className="block">Target connection</span>
           <Select
-            aria-label="Target connection"
-            value={target}
-            disabled={isLoading || restore.isPending}
+            aria-label="Target connection" value={target} disabled={isLoading || restore.isPending}
             onValueChange={(value) => {
               setTarget(value ?? "");
               setConfirmed(false);
               restore.reset();
             }}
-            items={targets}
-            placeholder="Choose a connection"
-            className="w-full"
+            items={targets} placeholder="Choose a connection" className="w-full"
           >
-            {compatible.map((connection) => (
-              <Select.Option key={connection.id} value={connection.id}>
-                {connection.name} · {connection.database || connection.host}
-              </Select.Option>
+            {compatible.map(({ id }) => (
+              <Select.Option key={id} value={id}>{targets[id]}</Select.Option>
             ))}
           </Select>
         </div>
@@ -94,12 +87,7 @@ export function RestorePanel({ backup }: { backup: Backup }) {
         </label>
       )}
       {restore.isError && (
-        <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">
-          {recoveryError(
-            restore.error,
-            "Couldn’t restore this backup. Try again.",
-          )}
-        </p>
+        <RecoveryAlert preserveWhitespace>{recoveryError(restore.error, "Couldn’t restore this backup. Try again.")}</RecoveryAlert>
       )}
       {restore.isSuccess && (
         <p role="status" className="text-sm text-success">

@@ -1,24 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { FieldHelp } from "@/components/ui/field-help";
 import {
   getConnectionUpgradeInfo,
   upgradeConnectionContainer,
-  type UpgradeInfo,
   type UpgradeResult,
 } from "@/lib/api/connections";
 import type { Connection } from "@/types/connection";
+import { RecoveryAlert, RecoveryDialogLayout, useInitialRecoveryData, useRecoveryRequest } from "../../recovery-helpers";
 
 const placeholderByType: Record<string, string> = {
   postgresql: "postgres:16-alpine",
@@ -26,10 +17,12 @@ const placeholderByType: Record<string, string> = {
   mariadb: "mariadb:11.4",
   mongodb: "mongo:7.0",
 };
-
-function errorMessage(err: unknown, fallback: string) {
-  return err instanceof Error && err.message ? err.message : fallback;
-}
+const heading = {
+  title: "Safe upgrades",
+  helpLabel: "About safe upgrades",
+  help: "Velld takes a snapshot, replaces the Docker container, checks its data, and attempts a rollback if the upgrade fails.",
+  notice: "Upgrading interrupts the live database.",
+};
 
 export function UpgradeDialog({
   connection,
@@ -40,85 +33,38 @@ export function UpgradeDialog({
   onClose?: () => void;
   inline?: boolean;
 }) {
-  const [info, setInfo] = useState<UpgradeInfo | null>(null);
-  const [loadingInfo, setLoadingInfo] = useState(true);
   const [targetImage, setTargetImage] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const { pending, error, setError, run } = useRecoveryRequest(connection.id);
   const [result, setResult] = useState<UpgradeResult | null>(null);
-  const request = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    getConnectionUpgradeInfo(connection.id, controller.signal)
-      .then(setInfo)
-      .catch((err) => {
-        if (!controller.signal.aborted)
-          setError(
-            errorMessage(err, "Couldn’t inspect the Docker container."),
-          );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingInfo(false);
-      });
-    return () => {
-      controller.abort();
-      request.current?.abort();
-    };
-  }, [connection.id]);
+  const { data: info, loading: loadingInfo } = useInitialRecoveryData(
+    connection.id, getConnectionUpgradeInfo, setError, "Couldn’t inspect the Docker container.",
+  );
 
-  async function runUpgrade() {
-    const nextImage = targetImage.trim();
+  const nextImage = targetImage.trim();
+  function runUpgrade() {
     if (!nextImage) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setError("");
     setResult(null);
-    setPending(true);
-    try {
-      setResult(
-        await upgradeConnectionContainer(
-          connection.id,
-          nextImage,
-          controller.signal,
-        ),
-      );
-    } catch (err) {
-      if (!controller.signal.aborted)
-        setError(
-          errorMessage(err, "Couldn’t upgrade the database container."),
-        );
-    } finally {
-      if (!controller.signal.aborted) setPending(false);
-    }
+    return run("Couldn’t upgrade the database container.",
+      signal => upgradeConnectionContainer(connection.id, nextImage, signal),
+      setResult);
   }
 
-  const content = (
-    <>
-      {inline ? (
-        <div>
-          <div className="flex items-center gap-1">
-            <h2 className="text-sm font-semibold">Safe upgrades</h2>
-            <FieldHelp label="About safe upgrades">
-              Velld takes a snapshot, replaces the Docker container, checks its
-              data, and attempts a rollback if the upgrade fails.
-            </FieldHelp>
-          </div>
-          <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-            Upgrading interrupts the live database.
-          </p>
-        </div>
-      ) : (
-        <DialogHeader>
-          <DialogTitle>Upgrade {connection.name}</DialogTitle>
-          <DialogDescription>
-            Takes a backup snapshot, replaces the container with the target
-            image, verifies data health, and rolls back automatically on
-            failure.
-          </DialogDescription>
-        </DialogHeader>
+  return (
+    <RecoveryDialogLayout
+      inline={inline}
+      onClose={onClose}
+      heading={heading}
+      dialogTitle={`Upgrade ${connection.name}`}
+      description="Takes a backup snapshot, replaces the container with the target image, verifies data health, and rolls back automatically on failure."
+      closeDisabled={pending}
+      finished={!!result}
+      actions={info?.supported && !result && (
+        <Button onClick={runUpgrade} disabled={pending || !nextImage}>
+          {pending ? "Upgrading…" : "Upgrade safely"}
+        </Button>
       )}
-
+    >
       {loadingInfo ? (
         <p className="text-sm text-muted-foreground">
           Checking Docker container…
@@ -134,10 +80,7 @@ export function UpgradeDialog({
           </div>
           {!result && (
             <div className="space-y-1.5">
-              <label
-                htmlFor="upgrade-target-image"
-                className="text-sm font-medium"
-              >
+              <label htmlFor="upgrade-target-image" className="text-sm font-medium">
                 Target image
               </label>
               <Input
@@ -160,12 +103,7 @@ export function UpgradeDialog({
         </p>
       )}
 
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-
+      {error && <RecoveryAlert>{error}</RecoveryAlert>}
       {result && (
         <div role="status" className="space-y-1 rounded-md border p-3 text-xs">
           <p className="font-medium">
@@ -180,32 +118,6 @@ export function UpgradeDialog({
         </div>
       )}
 
-      <DialogFooter>
-        {!inline && (
-          <Button variant="outline" onClick={onClose} disabled={pending}>
-            {result ? "Close" : "Cancel"}
-          </Button>
-        )}
-        {info?.supported && !result && (
-          <Button
-            onClick={runUpgrade}
-            disabled={pending || !targetImage.trim()}
-          >
-            {pending ? "Upgrading…" : "Upgrade safely"}
-          </Button>
-        )}
-      </DialogFooter>
-    </>
-  );
-  if (inline) return <div className="space-y-5">{content}</div>;
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !pending) onClose();
-      }}
-    >
-      <DialogContent>{content}</DialogContent>
-    </Dialog>
+    </RecoveryDialogLayout>
   );
 }

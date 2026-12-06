@@ -1,22 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { FieldHelp } from "@/components/ui/field-help";
 import { apiRequest } from "@/lib/api-client";
 import type { BackupBranch } from "@/lib/api/backups";
 import type { Connection } from "@/types/connection";
+import { RecoveryAlert, RecoveryDialogLayout, useInitialRecoveryData, useRecoveryRequest } from "../../recovery-helpers";
 
 type RecoveryStatus = { from?: string; through?: string };
+const recoveryFailure = "Point-in-time recovery failed.";
+const heading = {
+  title: "Point-in-time recovery",
+  helpLabel: "About point-in-time recovery",
+  help: "Restores an unmasked copy to a temporary Docker database without overwriting the source.",
+};
+
+async function loadStatus(endpoint: string, signal: AbortSignal) {
+  const { data } = await apiRequest<{ data: RecoveryStatus }>(endpoint, { signal });
+  return data;
+}
 
 export function PointInTimeRecoveryDialog({
   connection,
@@ -29,102 +32,58 @@ export function PointInTimeRecoveryDialog({
 }) {
   const endpoint = `/api/connections/${encodeURIComponent(connection.id)}/pitr`;
   const mysql = connection.type === "mysql";
-  const [status, setStatus] = useState<RecoveryStatus | null>(null);
   const [target, setTarget] = useState("");
   const [recovered, setRecovered] = useState<BackupBranch | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const request = useRef<AbortController | null>(null);
+  const { pending, error, setError, run } = useRecoveryRequest(endpoint);
+  const { data: status, setData: setStatus } = useInitialRecoveryData(endpoint, loadStatus, setError, recoveryFailure);
 
-  function showError(err: unknown) {
-    setError(err instanceof Error && err.message ? err.message : "Point-in-time recovery failed.");
+  function remove() {
+    if (!window.confirm("Remove this recovery baseline?")) return;
+    return run(recoveryFailure, signal => apiRequest(endpoint, { method: "DELETE", signal }), () => setStatus({}));
   }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    request.current = controller;
-    apiRequest<{ data: RecoveryStatus }>(endpoint, {
-      signal: controller.signal,
-    })
-      .then(({ data }) => setStatus(data))
-      .catch((err) => {
-        if (!controller.signal.aborted) showError(err);
-      });
-    return () => request.current?.abort();
-  }, [endpoint]);
+  function prepare() {
+    return run(recoveryFailure,
+      signal => apiRequest<{ data: RecoveryStatus }>(endpoint, { method: "POST", body: "{}", signal }),
+      ({ data }) => setStatus(data));
+  }
 
-  async function run(action: "prepare" | "restore" | "remove") {
-    if (
-      action === "remove" &&
-      !window.confirm(
-        "Remove this recovery baseline?",
-      )
-    )
+  function restore() {
+    const date = new Date(target);
+    if (!Number.isFinite(date.getTime())) {
+      setError("Choose a valid timestamp.");
       return;
-    const controller = new AbortController();
-    request.current = controller;
-    setPending(true);
-    setError("");
-    try {
-      if (action === "remove") {
-        await apiRequest(endpoint, {
-          method: "DELETE",
-          signal: controller.signal,
-        });
-        setStatus({});
-      } else if (action === "restore") {
-        const date = new Date(target);
-        if (!Number.isFinite(date.getTime())) {
-          setError("Choose a valid timestamp.");
-          return;
-        }
-        const { data } = await apiRequest<{ data: BackupBranch }>(endpoint, {
-          method: "POST",
-          body: JSON.stringify({ target: date.toISOString() }),
-          signal: controller.signal,
-        });
-        setRecovered(data);
-      } else {
-        const { data } = await apiRequest<{ data: RecoveryStatus }>(endpoint, {
-          method: "POST",
-          body: "{}",
-          signal: controller.signal,
-        });
-        setStatus(data);
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) showError(err);
-    } finally {
-      if (!controller.signal.aborted) setPending(false);
     }
+    return run(recoveryFailure,
+      signal => apiRequest<{ data: BackupBranch }>(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ target: date.toISOString() }),
+        signal,
+      }),
+      ({ data }) => setRecovered(data));
   }
 
-  const content = (
-    <>
-      {inline ? (
-        <div>
-          <div className="flex items-center gap-1">
-            <h2 className="text-sm font-semibold">Point-in-time recovery</h2>
-            <FieldHelp label="About point-in-time recovery">
-              Restores an unmasked copy to a temporary Docker database without
-              overwriting the source.
-            </FieldHelp>
-          </div>
-        </div>
-      ) : (
-        <DialogHeader>
-          <DialogTitle>Point-in-time recovery</DialogTitle>
-          <DialogDescription>
-            Restore an unmasked copy of {connection.name} in a temporary Docker
-            database. The source is not overwritten.
-          </DialogDescription>
-        </DialogHeader>
+  return (
+    <RecoveryDialogLayout
+      inline={inline}
+      onClose={onClose}
+      heading={heading}
+      description={`Restore an unmasked copy of ${connection.name} in a temporary Docker database. The source is not overwritten.`}
+      finished={!!recovered}
+      onCloseAutoFocus={(event) => {
+        const trigger = document.getElementById(`connection-actions-${connection.id}`);
+        if (trigger) {
+          event.preventDefault();
+          trigger.focus();
+        }
+      }}
+      actions={!recovered && status && (
+        <Button disabled={pending || (!!status.from && !target)} onClick={status.from ? restore : prepare}>
+          {status.from ? "Restore copy" : "Create baseline"}
+        </Button>
       )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+    >
+      {error && <RecoveryAlert>{error}</RecoveryAlert>}
       {recovered ? (
         <div className="space-y-2">
           <label htmlFor="pitr-connection" className="text-sm font-medium">
@@ -166,21 +125,11 @@ export function PointInTimeRecoveryDialog({
           />
           <div className="flex flex-wrap gap-2">
             {mysql && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={pending}
-                onClick={() => run("prepare")}
-              >
+              <Button variant="outline" size="sm" disabled={pending} onClick={prepare}>
                 Archive new logs
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={pending}
-              onClick={() => run("remove")}
-            >
+            <Button variant="ghost" size="sm" disabled={pending} onClick={remove}>
               Remove baseline
             </Button>
           </div>
@@ -201,50 +150,6 @@ export function PointInTimeRecoveryDialog({
           Working…
         </p>
       )}
-      <DialogFooter>
-        {!inline && (
-          <Button variant="outline" onClick={onClose}>
-            {recovered ? "Close" : "Cancel"}
-          </Button>
-        )}
-        {!recovered &&
-          status &&
-          (status.from ? (
-            <Button
-              disabled={pending || !target}
-              onClick={() => run("restore")}
-            >
-              Restore copy
-            </Button>
-          ) : (
-            <Button disabled={pending} onClick={() => run("prepare")}>
-              Create baseline
-            </Button>
-          ))}
-      </DialogFooter>
-    </>
-  );
-  if (inline) return <div className="space-y-5">{content}</div>;
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent
-        onCloseAutoFocus={(event) => {
-          const trigger = document.getElementById(
-            `connection-actions-${connection.id}`,
-          );
-          if (trigger) {
-            event.preventDefault();
-            trigger.focus();
-          }
-        }}
-      >
-        {content}
-      </DialogContent>
-    </Dialog>
+    </RecoveryDialogLayout>
   );
 }

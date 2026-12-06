@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Select } from "@cloudflare/kumo/components/select";
 import { compareBackupSchema, getBackups } from "@/lib/api/backups";
 import type { BackupList } from "@/types/backup";
+import { copyRecoveryOutput, RecoveryAlert, useRecoveryRequest } from "../recovery-helpers";
 import { recoveryError } from "./recovery-error";
 
 export function SchemaDiffPanel({ backup }: { backup: BackupList }) {
@@ -13,14 +14,13 @@ export function SchemaDiffPanel({ backup }: { backup: BackupList }) {
   const [page, setPage] = useState(1);
   const [target, setTarget] = useState("");
   const [sql, setSQL] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+  const { error, setError, pending, run } = useRecoveryRequest();
   const [copyStatus, setCopyStatus] = useState("");
-  const request = useRef<AbortController | null>(null);
   const output = useRef<HTMLTextAreaElement>(null);
+  const filters = { page, limit: 25, status: "completed", engine: backup.database_type };
   const { data, isPending, error: backupsError, refetch } = useQuery({
-    queryKey: ["backups", { page, limit: 25, status: "completed", engine: backup.database_type }],
-    queryFn: () => getBackups({ page, limit: 25, status: "completed", engine: backup.database_type }),
+    queryKey: ["backups", filters],
+    queryFn: () => getBackups(filters),
     enabled: mode === "backup",
   });
   const candidates = (data?.data ?? []).filter(item => item.id !== backup.id &&
@@ -28,42 +28,30 @@ export function SchemaDiffPanel({ backup }: { backup: BackupList }) {
   const pages = data?.pagination?.total_pages ?? 1;
   const candidateItems = Object.fromEntries(candidates.map(item => [item.id, `${item.database_name || item.connection_name} · ${new Date(item.created_at).toLocaleString()}`]));
 
-  useEffect(() => () => request.current?.abort(), []);
-
   function clearResult() {
     setSQL(null);
     setError("");
     setCopyStatus("");
   }
 
-  async function compare() {
-    const controller = new AbortController();
-    request.current = controller;
+  function compare() {
     clearResult();
-    setPending(true);
-    try {
-      const result = await compareBackupSchema(backup.id, mode === "live" ? { target_live: true } : { target_backup_id: target }, controller.signal);
-      if (!controller.signal.aborted) setSQL(result);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setError(recoveryError(err, "Couldn’t compare the schemas."));
-    } finally {
-      if (!controller.signal.aborted) setPending(false);
-    }
+    return run("Couldn’t compare the schemas.",
+      signal => compareBackupSchema(backup.id, mode === "live" ? { target_live: true } : { target_backup_id: target }, signal),
+      setSQL);
   }
 
   async function copy() {
     if (!sql) return;
-    try {
-      await navigator.clipboard.writeText(sql);
-      setCopyStatus("Copied.");
-    } catch {
-      output.current?.select();
-      setCopyStatus("Clipboard unavailable. Copy the selected text manually.");
-    }
+    setCopyStatus(await copyRecoveryOutput(sql, output, "Copied."));
   }
 
-  const selectClass = "w-full";
+  function selectPage(nextPage: number) {
+    setPage(nextPage);
+    setTarget("");
+    clearResult();
+  }
+
   function download() {
     if (!sql) return;
     const url = URL.createObjectURL(new Blob([sql], {type: "application/sql"}));
@@ -77,24 +65,24 @@ export function SchemaDiffPanel({ backup }: { backup: BackupList }) {
       <h2 className="text-lg font-semibold tracking-tight">Compare with another backup</h2>
       <div className="max-w-lg space-y-2 text-sm">
         <span className="block">Target</span>
-        <Select aria-label="Target" value={mode} disabled={pending} onValueChange={value => { setMode(value ?? "backup"); clearResult(); }} items={{ live: "Live database", backup: "Another backup" }} className={selectClass}>
+        <Select aria-label="Target" value={mode} disabled={pending} onValueChange={value => { setMode(value ?? "backup"); clearResult(); }} items={{ live: "Live database", backup: "Another backup" }} className="w-full">
           <Select.Option value="live">Live database</Select.Option>
           <Select.Option value="backup">Another backup</Select.Option>
         </Select>
       </div>
       {mode === "backup" && <div className="min-w-0 max-w-lg space-y-2 text-sm">
         <span className="block">Target backup</span>
-        <Select aria-label="Target backup" value={target} disabled={pending || isPending || !candidates.length} onValueChange={value => { setTarget(value ?? ""); clearResult(); }} items={candidateItems} placeholder={candidates.length ? "Choose a backup" : "No matching backups"} className={selectClass}>
-          {candidates.map(item => <Select.Option key={item.id} value={item.id}>{item.database_name || item.connection_name} · {new Date(item.created_at).toLocaleString()}</Select.Option>)}
+        <Select aria-label="Target backup" value={target} disabled={pending || isPending || !candidates.length} onValueChange={value => { setTarget(value ?? ""); clearResult(); }} items={candidateItems} placeholder={candidates.length ? "Choose a backup" : "No matching backups"} className="w-full">
+          {candidates.map(({ id }) => <Select.Option key={id} value={id}>{candidateItems[id]}</Select.Option>)}
         </Select>
         {backupsError && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{recoveryError(backupsError, "Couldn’t load backups.")}</p><Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button></div>}
         {(pages > 1 || page > 1) && <div className="flex items-center gap-2 text-xs">
-          <Button variant="outline" size="sm" disabled={pending || page <= 1} onClick={() => { setPage(page - 1); setTarget(""); clearResult(); }}>Previous</Button>
+          <Button variant="outline" size="sm" disabled={pending || page <= 1} onClick={() => selectPage(page - 1)}>Previous</Button>
           <span>Page {page}</span>
-          <Button variant="outline" size="sm" disabled={pending || page >= pages} onClick={() => { setPage(page + 1); setTarget(""); clearResult(); }}>Next</Button>
+          <Button variant="outline" size="sm" disabled={pending || page >= pages} onClick={() => selectPage(page + 1)}>Next</Button>
         </div>}
       </div>}
-      {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
+      {error && <RecoveryAlert preserveWhitespace>{error}</RecoveryAlert>}
       {sql === "" && <p role="status" className="text-sm">No differences in compared objects.</p>}
       {sql && <label className="block min-w-0 space-y-2 text-sm">
         <span>Migration SQL</span>
