@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -311,6 +312,41 @@ func TestDockerMongoBackupRestore(t *testing.T) {
 		t.Fatalf("restored MongoDB documents = %+v, want %+v", got, want)
 	}
 	t.Logf("restored %d matching MongoDB documents", len(got))
+}
+
+func TestDockerMongoRestoreCheckAuthentication(t *testing.T) {
+	target := restoreCheckTargetFor("mongodb", "", "private_backup")
+	docker := newDockerEngine()
+	container, err := target.start(t.Context(), docker, false, containerPurpose{service: "restore-check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { docker.remove(container.id) })
+	addr := net.JoinHostPort(target.conn.Host, strconv.Itoa(target.conn.Port))
+	client := func(auth bool) *mongo.Client {
+		t.Helper()
+		config := options.Client().SetHosts([]string{addr})
+		if auth {
+			config.SetAuth(options.Credential{Username: target.conn.Username, Password: target.conn.Password, AuthSource: target.conn.MongoAuthSource})
+		}
+		c, err := mongo.Connect(t.Context(), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Disconnect(context.Background()) })
+		return c
+	}
+	authorized := client(true)
+	waitForDockerDatabase(t, container.name, func(ctx context.Context) error { return authorized.Ping(ctx, readpref.Primary()) })
+	if _, err := authorized.Database("private_backup").Collection("data").InsertOne(t.Context(), bson.M{"value": "private fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	err = client(false).Database("private_backup").Collection("data").FindOne(t.Context(), bson.D{}).Err()
+	var commandError mongo.CommandError
+	if !errors.As(err, &commandError) || commandError.Code != 13 {
+		t.Fatalf("unauthenticated backup read must fail with Unauthorized, got %v", err)
+	}
+	t.Log("authorized restore-check access succeeds; unauthenticated backup reads are rejected")
 }
 
 func backupAndRestore(t *testing.T, s *BackupService, source, target connection.StoredConnection, wantVerification string) {

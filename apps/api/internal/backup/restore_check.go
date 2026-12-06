@@ -409,8 +409,9 @@ func restoreCheckTargetFor(dbType, serverVersion, dbName string) restoreCheckTar
 			env: []string{"MYSQL_ROOT_PASSWORD=" + password, "MYSQL_ROOT_HOST=%", "MYSQL_DATABASE=" + dbName,
 				"MARIADB_ROOT_PASSWORD=" + password, "MARIADB_ROOT_HOST=%", "MARIADB_DATABASE=" + dbName}}
 	default:
-		conn.Password = ""
-		return restoreCheckTarget{image: "mongo:7.0", port: 27017, conn: conn}
+		conn.Username, conn.MongoAuthSource = "velld", "admin"
+		return restoreCheckTarget{image: "mongo:7.0", port: 27017, conn: conn,
+			env: []string{"MONGO_INITDB_ROOT_USERNAME=" + conn.Username, "MONGO_INITDB_ROOT_PASSWORD=" + password}}
 	}
 }
 

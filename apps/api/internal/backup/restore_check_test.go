@@ -117,6 +117,20 @@ func TestRestoreCheckTargetMatchesSourceServer(t *testing.T) {
 	}
 }
 
+func TestMongoRestoreCheckTargetRequiresAuthentication(t *testing.T) {
+	target := restoreCheckTargetFor("mongodb", "", "shop")
+	if target.conn.Username != "velld" || len(target.conn.Password) != 32 || target.conn.MongoAuthSource != "admin" {
+		t.Fatal("MongoDB restore checks must use generated admin credentials")
+	}
+	wantEnv := []string{"MONGO_INITDB_ROOT_USERNAME=" + target.conn.Username, "MONGO_INITDB_ROOT_PASSWORD=" + target.conn.Password}
+	if !slices.Equal(target.env, wantEnv) {
+		t.Fatal("MongoDB restore-check container must enable authentication with its connection credentials")
+	}
+	if another := restoreCheckTargetFor("mongodb", "", "shop"); another.conn.Password == target.conn.Password {
+		t.Fatal("MongoDB restore checks must not share credentials")
+	}
+}
+
 func TestLoadRestoreDumpKeepsLocalArtifacts(t *testing.T) {
 	dir := t.TempDir()
 	service := &BackupService{backupDir: dir}

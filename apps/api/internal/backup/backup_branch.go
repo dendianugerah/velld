@@ -98,10 +98,6 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	defer cleanup()
 
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(backup, conn))
-	if conn.Type == "mongodb" {
-		target.conn.Username, target.conn.Password, target.conn.MongoAuthSource = "velld", randomPassword(), "admin"
-		target.env = []string{"MONGO_INITDB_ROOT_USERNAME=" + target.conn.Username, "MONGO_INITDB_ROOT_PASSWORD=" + target.conn.Password}
-	}
 	lease, err := s.reserveTestDatabaseLease(userID, "backup", backup.ID.String(), target.conn.DatabaseName, conn.Type)
 	if err != nil {
 		return nil, err
