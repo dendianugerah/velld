@@ -21,12 +21,13 @@ From `apps/api`:
 ```bash
 go vet ./...
 go test ./...
+go test -race ./...
 go test -v -count=1 -tags integration -run '^TestDocker' ./internal/backup
 ```
 
 The Docker integration suite starts disposable database containers. Run it with a reachable Docker daemon and access to pull the test images. Put PostgreSQL 16 client tools, the MariaDB client tools, MySQL 8's `mysqlbinlog`, and MongoDB Database Tools (`mongodump` and `mongorestore`) on your `PATH`, as in the [Go CI workflow](.github/workflows/go-test.yml). If running integration tests with your own connection strings, use disposable test databases, not production.
 
-For docs changes, run `bun install --frozen-lockfile`, `bun x --no-install tsc --noEmit`, and `bun run build` from `docs/web`.
+For docs changes, run `bun install --frozen-lockfile` in `docs/web`, then run `bun run check:docs` from the repository root to build the site and check links.
 
 ## File an issue
 
