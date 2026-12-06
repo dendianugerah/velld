@@ -88,6 +88,8 @@ export interface ScheduleBackupParams {
   retention_days: number;
 }
 
+export type UpdateScheduleParams = Omit<ScheduleBackupParams, 'connection_id'>;
+
 export async function scheduleBackup(params: ScheduleBackupParams): Promise<void> {
   return apiRequest('/api/backups/schedule', {
     method: 'POST',
@@ -95,7 +97,7 @@ export async function scheduleBackup(params: ScheduleBackupParams): Promise<void
   });
 }
 
-export async function updateSchedule(connectionId: string, params: Omit<ScheduleBackupParams, 'connection_id'>): Promise<void> {
+export async function updateSchedule(connectionId: string, params: UpdateScheduleParams): Promise<void> {
   return apiRequest(`/api/backups/${connectionId}/schedule`, {
     method: 'PUT',
     body: JSON.stringify(params),
