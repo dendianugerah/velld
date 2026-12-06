@@ -241,3 +241,19 @@ func TestDockerSocketFallback(t *testing.T) {
 		t.Fatalf("expected one database on the first Docker socket, got %d candidates and hint %q", len(candidates), hint)
 	}
 }
+
+func TestDockerDiscoverySkipsVelldManagedContainers(t *testing.T) {
+	for _, label := range []string{"velld.managed", "velld.backup-branch", "velld.restore-check", "velld.pg18-rehearsal"} {
+		t.Run(label, func(t *testing.T) {
+			var container dockerInspect
+			container.Config.Image = "postgres:18"
+			container.Config.Labels = map[string]string{label: "true"}
+			container.State.Running = true
+			container.Name = "/velld-test-shop-a1b2c3"
+			container.HostConfig.NetworkMode = "host"
+			if _, ok := dockerConnection("cid", container, nil, false); ok {
+				t.Fatalf("expected container with %s=true to be excluded from discovery", label)
+			}
+		})
+	}
+}

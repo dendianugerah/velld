@@ -150,6 +150,8 @@ func run(ctx context.Context) error {
 	protected.HandleFunc("/backups/{id}", backupHandler.DeleteBackup).Methods("DELETE", "OPTIONS")
 	protected.HandleFunc("/backups/{id}/download", backupHandler.DownloadBackup).Methods("GET", "OPTIONS")
 	protected.HandleFunc("/backups/{id}/branch", backupHandler.CreateBackupBranch).Methods("POST", "OPTIONS")
+	protected.HandleFunc("/test-databases", backupHandler.ListTestDatabases).Methods("GET", "OPTIONS")
+	protected.HandleFunc("/test-databases/{id}", backupHandler.DeleteTestDatabase).Methods("DELETE", "OPTIONS")
 	protected.HandleFunc("/backups/{id}/pg18-rehearsal", backupHandler.PG18Rehearsal).Methods("GET", "POST", "OPTIONS")
 	protected.HandleFunc("/backups/{id}/schema-diff", backupHandler.SchemaDiff).Methods("POST", "OPTIONS")
 	protected.HandleFunc("/connections/{id}/upgrade", backupHandler.GetUpgradeInfo).Methods("GET", "OPTIONS")

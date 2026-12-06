@@ -116,14 +116,48 @@ export async function restoreBackup(params: RestoreBackupParams): Promise<void> 
 }
 
 export interface BackupBranch {
+  id: string;
+  container_name: string;
+  database_name: string;
+  engine: string;
+  state: string;
   connection_string: string;
   expires_at: string;
+}
+
+export interface TestDatabase {
+  id: string;
+  source_type: string;
+  source_id: string;
+  database_name: string;
+  engine: string;
+  container_name: string;
+  state: "provisioning" | "running" | "deleting" | "deleted" | "failed";
+  last_error?: string;
+  expires_at: string;
+  created_at: string;
 }
 
 export async function createBackupBranch(backupId: string, signal: AbortSignal): Promise<BackupBranch> {
   const response = await apiRequest<{ data: BackupBranch }>(`/api/backups/${encodeURIComponent(backupId)}/branch`, {
     method: 'POST',
     signal,
+  });
+  return response.data;
+}
+
+export async function listTestDatabases(sourceId?: string, signal?: AbortSignal): Promise<TestDatabase[]> {
+  const query = sourceId ? `?source_id=${encodeURIComponent(sourceId)}` : "";
+  const response = await apiRequest<{ data: TestDatabase[] }>(`/api/test-databases${query}`, {
+    method: 'GET',
+    signal,
+  });
+  return response.data ?? [];
+}
+
+export async function deleteTestDatabase(id: string): Promise<TestDatabase> {
+  const response = await apiRequest<{ data: TestDatabase }>(`/api/test-databases/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   });
   return response.data;
 }

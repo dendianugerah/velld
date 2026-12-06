@@ -7,4 +7,22 @@ description: Try changes on a temporary database without touching the original.
 
 Open a completed backup and select **Advanced → Open a test database → Open database**. Use the connection string from the Docker host. To connect from another machine, use a tunnel to that host.
 
-The copy expires after 24 hours. Velld masks values it recognizes, but some sensitive data may remain. Review the copy before sharing it.
+Velld masks values it recognizes, but some sensitive data may remain. Review the copy before sharing it. The connection string is shown once when opened; Velld does not store or redisplay it.
+
+## Lifecycle and cleanup
+
+- **Runs until deleted or expired:** A test database stays running after you close the page. Delete it from **Active test databases** on the backup page when you finish.
+- **Deleting is safe:** Selecting **Delete test database** stops the temporary container and removes its test data and anonymous volumes. Your original database, backup file, and PITR baseline are untouched.
+- **24-hour expiry:** Velld automatically removes expired copies after 24 hours while Velld and Docker are running. Offline expiry while Velld or Docker is stopped is best-effort; Velld reconciles expired or interrupted copies when it starts again.
+- **Resource limits:** Each disposable container runs with memory, CPU, PID, and log-size limits, and Velld caps concurrent active copies (`VELLD_MAX_TEST_DATABASES`, `VELLD_MAX_TEST_DATABASES_PER_USER`, `VELLD_TEST_DB_MEMORY_MB`, `VELLD_TEST_DB_CPUS`, `VELLD_TEST_DB_PIDS`, `VELLD_TEST_DB_MIN_FREE_MB`).
+
+## Manual Docker cleanup
+
+All Velld-managed temporary containers are grouped under the `velld` Compose project with names such as `velld-test-<database>-<id>`. If Velld is offline and you need to remove a specific copy manually, remove only that container and its anonymous volumes:
+
+```bash
+docker ps -a --filter label=velld.backup-branch=true --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+docker rm -fv <container-name>
+```
+
+Cached database engine images (such as `postgres:18` or `mysql:8.4`) remain on the host so future test databases start quickly. To inspect or remove unused images manually, run `docker image ls` and `docker image rm <image>`.

@@ -2,8 +2,13 @@ package backup
 
 import (
 	"compress/gzip"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -157,4 +162,111 @@ func deref(value *string) string {
 		return "<nil>"
 	}
 	return *value
+}
+
+func TestManagedContainerNamingAndLabels(t *testing.T) {
+	for _, tc := range []struct {
+		prefix, dbName, wantPattern string
+	}{
+		{"velld-test", "shop", `^velld-test-shop-[0-9a-f]{6}$`},
+		{"velld-test", "My_App DB!@#", `^velld-test-my-app-db-[0-9a-f]{6}$`},
+		{"velld-test", "", `^velld-test-[0-9a-f]{6}$`},
+		{"velld-pitr", "orders_prod", `^velld-pitr-orders-prod-[0-9a-f]{6}$`},
+		{"velld-restore-check", "billing", `^velld-restore-check-billing-[0-9a-f]{6}$`},
+		{"velld-schema-diff", "analytics", `^velld-schema-diff-analytics-[0-9a-f]{6}$`},
+		{"velld-upgrade-check", "a_very_long_database_name_exceeding_twenty_four_chars", `^velld-upgrade-check-a-very-long-database-nam-[0-9a-f]{6}$`},
+	} {
+		got := managedContainerName(tc.prefix, tc.dbName)
+		if !regexp.MustCompile(tc.wantPattern).MatchString(got) {
+			t.Errorf("managedContainerName(%q, %q) = %q, want match %s", tc.prefix, tc.dbName, got, tc.wantPattern)
+		}
+	}
+
+	labels := managedContainerLabels(selfComposeInfo{}, containerPurpose{service: "test-db", prefix: "velld-test", dbName: "shop"}, true)
+	if labels[composeProjectLabel] != "velld" || labels[composeServiceLabel] != "test-db" ||
+		labels[composeOneOffLabel] != "False" || labels[composeContainerNumLabel] != "1" ||
+		labels[composeConfigHashLabel] != "velld" || labels[velldManagedLabel] != "true" ||
+		labels[backupBranchLabel] != "true" {
+		t.Fatalf("unexpected test-db labels: %+v", labels)
+	}
+
+	custom := managedContainerLabels(selfComposeInfo{
+		project:     "my-velld",
+		configFiles: "/srv/velld/docker-compose.yml",
+		workingDir:  "/srv/velld",
+	}, containerPurpose{service: "upgrade-check", prefix: "velld-upgrade-check", dbName: "shop", label: pg18Label}, false)
+	if custom[composeProjectLabel] != "my-velld" || custom[composeServiceLabel] != "upgrade-check" ||
+		custom[composeConfigFilesLabel] != "/srv/velld/docker-compose.yml" ||
+		custom[composeWorkingDirLabel] != "/srv/velld" ||
+		custom[velldManagedLabel] != "true" || custom[pg18Label] != "true" {
+		t.Fatalf("unexpected upgrade-check labels: %+v", custom)
+	}
+}
+
+func TestDockerStartSetsNameAndComposeLabels(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostname, _ := os.Hostname()
+	var createdName string
+	var createdSpec struct {
+		Labels map[string]string
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/images/postgres:18/json":
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/containers/"+hostname+"/json":
+			_, _ = w.Write([]byte(`{"Config":{"Labels":{"com.docker.compose.project":"velld"}},"HostConfig":{"NetworkMode":"velld_default"},"NetworkSettings":{"Networks":{"velld_default":{"IPAddress":"172.18.0.2"}}}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
+			createdName = r.URL.Query().Get("name")
+			if err := json.NewDecoder(r.Body).Decode(&createdSpec); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"Id":"cid-123"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/containers/cid-123/start":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/containers/cid-123/json":
+			_, _ = w.Write([]byte(`{"NetworkSettings":{"Networks":{"velld_default":{"IPAddress":"172.18.0.3"}},"Ports":{"5432/tcp":[{"HostIp":"127.0.0.1","HostPort":"55432"}]}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	t.Cleanup(func() {
+		_ = server.Close()
+		_ = listener.Close()
+	})
+	go server.Serve(listener)
+
+	t.Setenv("DOCKER_HOST", "unix://"+socket)
+	engine := newDockerEngine()
+	got, err := engine.startConfigured(context.Background(), "postgres:18", 5432, []string{"POSTGRES_DB=shop"}, true, containerPurpose{
+		service: "test-db",
+		prefix:  "velld-test",
+		dbName:  "shop",
+	}, map[string]any{"Labels": map[string]string{"extra.label": "ok"}})
+	if err != nil {
+		t.Fatalf("startConfigured: %v", err)
+	}
+	if got.id != "cid-123" || got.publishedPort != 55432 {
+		t.Fatalf("unexpected container: %+v", got)
+	}
+	if !regexp.MustCompile(`^velld-test-shop-[0-9a-f]{6}$`).MatchString(createdName) {
+		t.Fatalf("container name = %q, want velld-test-shop-<hex6>", createdName)
+	}
+	for k, want := range map[string]string{
+		composeProjectLabel: "velld",
+		composeServiceLabel: "test-db",
+		composeOneOffLabel:  "False",
+		velldManagedLabel:   "true",
+		backupBranchLabel:   "true",
+		"extra.label":       "ok",
+	} {
+		if createdSpec.Labels[k] != want {
+			t.Errorf("label %q = %q, want %q", k, createdSpec.Labels[k], want)
+		}
+	}
 }

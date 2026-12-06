@@ -252,6 +252,9 @@ func (d *dockerEngine) findContainerForConnection(ctx context.Context, conn *con
 		if err != nil || status != http.StatusOK || !details.State.Running {
 			continue
 		}
+		if details.Config.Labels[velldManagedLabel] == "true" {
+			continue
+		}
 		for _, ep := range containerEndpoints(details, defaultPort, ownNetworks, inContainer) {
 			if ep == target {
 				return &details, defaultPort, nil
@@ -414,10 +417,10 @@ func userNetworkAliases(origID, origName string, aliases []string) []string {
 }
 
 type upgradedContainerPlan struct {
-	body            map[string]any
-	extraNetworks   map[string][]string
-	createdVolumes  []string
-	containerName   string
+	body           map[string]any
+	extraNetworks  map[string][]string
+	createdVolumes []string
+	containerName  string
 }
 
 func buildUpgradedContainerPlan(

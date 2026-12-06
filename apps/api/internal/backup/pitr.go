@@ -114,6 +114,8 @@ func (h *BackupHandler) PointInTimeRecovery(w http.ResponseWriter, r *http.Reque
 	switch {
 	case errors.As(err, &inputErr):
 		response.SendError(w, http.StatusBadRequest, inputErr.Error())
+	case errors.Is(err, errBranchLimitReached):
+		response.SendError(w, http.StatusTooManyRequests, err.Error())
 	case err != nil:
 		response.SendError(w, http.StatusInternalServerError, "Point-in-time recovery failed; check the server tools, source configuration and Docker logs")
 	default:
@@ -218,23 +220,44 @@ func (s *BackupService) recoverAt(ctx context.Context, conn *connection.StoredCo
 		return nil, recoveryInputError("Mount /var/run/docker.sock on the API to recover into a temporary database")
 	}
 	db := restoreCheckTargetFor(base.Engine, base.Version, base.Database)
+	lease, err := s.reserveTestDatabaseLease(conn.UserID, "pitr", conn.ID, base.Database, base.Engine)
+	if err != nil {
+		return nil, err
+	}
+	ready := false
+	var containerID string
+	defer func() {
+		if !ready {
+			s.releaseFailedTestDatabase(lease.ID, containerID)
+		}
+	}()
 	user, password := "velld_"+randomPassword()[:16], randomPassword()
 	var container *throwawayContainer
-	var err error
 	switch base.Engine {
 	case "postgresql":
-		container, err = s.recoverPostgres(ctx, conn, &db, dir, base, target, user, password)
+		container, err = s.recoverPostgres(ctx, conn, &db, dir, base, target, user, password, lease)
 	case "mysql":
-		container, err = s.recoverMySQL(ctx, &db, dir, base, target, user, password)
+		container, err = s.recoverMySQL(ctx, &db, dir, base, target, user, password, lease)
 	default:
 		return nil, fmt.Errorf("invalid recovery engine")
 	}
 	if err != nil {
 		return nil, err
 	}
+	containerID = container.id
+	_ = s.attachTestDatabaseContainer(lease.ID, container.id, container.name)
+	if err := s.markTestDatabaseRunning(lease.ID); err != nil {
+		return nil, fmt.Errorf("Could not record the running recovery database: %w", err)
+	}
+	ready = true
 	return &backupBranch{
+		ID:               lease.ID,
+		ContainerName:    container.name,
+		DatabaseName:     base.Database,
+		Engine:           base.Engine,
+		State:            testDBStateRunning,
 		ConnectionString: branchConnectionString(&db.conn, container.publishedPort, user, password),
-		ExpiresAt:        time.Now().UTC().Truncate(time.Second).Add(backupBranchTTL),
+		ExpiresAt:        lease.ExpiresAt,
 	}, nil
 }
 

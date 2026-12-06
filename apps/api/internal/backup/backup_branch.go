@@ -29,6 +29,11 @@ var (
 )
 
 type backupBranch struct {
+	ID               string    `json:"id"`
+	ContainerName    string    `json:"container_name"`
+	DatabaseName     string    `json:"database_name"`
+	Engine           string    `json:"engine"`
+	State            string    `json:"state"`
 	ConnectionString string    `json:"connection_string"`
 	ExpiresAt        time.Time `json:"expires_at"`
 }
@@ -46,6 +51,8 @@ func (h *BackupHandler) CreateBackupBranch(w http.ResponseWriter, r *http.Reques
 		response.SendLoggedError(w, r, http.StatusNotFound, "Backup not found")
 	case errors.Is(err, errBranchUnavailable), errors.Is(err, errBranchUnsupported):
 		response.SendLoggedError(w, r, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errBranchLimitReached):
+		response.SendLoggedError(w, r, http.StatusTooManyRequests, err.Error())
 	case err != nil:
 		response.SendLoggedError(w, r, http.StatusInternalServerError, err.Error())
 	default:
@@ -107,17 +114,32 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 		target.conn.Username, target.conn.Password, target.conn.MongoAuthSource = "velld", randomPassword(), "admin"
 		target.env = []string{"MONGO_INITDB_ROOT_USERNAME=" + target.conn.Username, "MONGO_INITDB_ROOT_PASSWORD=" + target.conn.Password}
 	}
-	expires := time.Now().UTC().Truncate(time.Second).Add(backupBranchTTL)
-	container, err := docker.start(ctx, target.image, target.port, target.env, true)
+	lease, err := s.reserveTestDatabaseLease(userID, "backup", backup.ID.String(), target.conn.DatabaseName, conn.Type)
+	if err != nil {
+		return nil, err
+	}
+	ready := false
+	var containerID string
+	defer func() {
+		if !ready {
+			s.releaseFailedTestDatabase(lease.ID, containerID)
+		}
+	}()
+
+	container, err := docker.start(ctx, target.image, target.port, target.env, true, containerPurpose{
+		service:   "test-db",
+		prefix:    "velld-test",
+		dbName:    target.conn.DatabaseName,
+		engine:    conn.Type,
+		installID: lease.InstallID,
+		branchID:  lease.ID,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("Could not start the test database container: %w", err)
 	}
-	ready := false
-	defer func() {
-		if !ready {
-			docker.remove(container.id)
-		}
-	}()
+	containerID = container.id
+	_ = s.attachTestDatabaseContainer(lease.ID, container.id, container.name)
+
 	target.conn.Host, target.conn.Port = container.host, container.port
 	if _, err := s.restoreIntoTarget(ctx, &target, file, dump); err != nil {
 		return nil, err
@@ -127,8 +149,19 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	if err := maskBranch(ctx, &target.conn, user, password); err != nil {
 		return nil, fmt.Errorf("Could not safely mask the test database; no connection was issued: %w", err)
 	}
+	if err := s.markTestDatabaseRunning(lease.ID); err != nil {
+		return nil, fmt.Errorf("Could not record the running test database: %w", err)
+	}
 	ready = true
-	return &backupBranch{ConnectionString: branchConnectionString(&target.conn, container.publishedPort, user, password), ExpiresAt: expires}, nil
+	return &backupBranch{
+		ID:               lease.ID,
+		ContainerName:    container.name,
+		DatabaseName:     target.conn.DatabaseName,
+		Engine:           conn.Type,
+		State:            testDBStateRunning,
+		ConnectionString: branchConnectionString(&target.conn, container.publishedPort, user, password),
+		ExpiresAt:        lease.ExpiresAt,
+	}, nil
 }
 
 func branchConnectionString(conn *connection.StoredConnection, port int, user, password string) string {
@@ -151,10 +184,12 @@ func branchConnectionString(conn *connection.StoredConnection, port int, user, p
 func (s *BackupService) CleanExpiredBackupBranches() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	startup := true
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), restoreCheckCleanupTimeout)
-		s.restoreChecks.docker.removeContainersBefore(ctx, backupBranchLabel, time.Now().Add(-backupBranchTTL))
+		s.ReconcileTestDatabases(ctx, startup)
 		cancel()
+		startup = false
 		<-ticker.C
 	}
 }

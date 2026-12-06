@@ -42,10 +42,14 @@ const (
 
 // restoreCheckRunner restores completed backups into throwaway Docker containers, one at a time.
 type restoreCheckRunner struct {
-	automatic bool
-	docker    *dockerEngine
-	slot      chan struct{}
-	running   sync.WaitGroup
+	automatic        bool
+	docker           *dockerEngine
+	slot             chan struct{}
+	running          sync.WaitGroup
+	branchMu         sync.Mutex
+	installID        string
+	now              func() time.Time
+	leftoversCleaned bool
 }
 
 func newRestoreCheckRunner() *restoreCheckRunner {
@@ -53,6 +57,7 @@ func newRestoreCheckRunner() *restoreCheckRunner {
 		automatic: !strings.EqualFold(os.Getenv("RESTORE_CHECK_ENABLED"), "false"),
 		docker:    newDockerEngine(),
 		slot:      make(chan struct{}, 1),
+		now:       time.Now,
 	}
 }
 
@@ -77,12 +82,12 @@ func (s *BackupService) queueRestoreCheck(backup *Backup) {
 
 // ResumeRestoreChecks removes containers left by an interrupted run and re-queues pending checks.
 func (s *BackupService) ResumeRestoreChecks() {
+	ctx, cancel := context.WithTimeout(context.Background(), restoreCheckCleanupTimeout)
+	_ = s.restoreChecks.docker.removeOwnedLeftovers(ctx, restoreCheckLabel, s.installID())
+	cancel()
 	if !s.restoreChecks.automatic {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), restoreCheckCleanupTimeout)
-	s.restoreChecks.docker.removeLeftovers(ctx)
-	cancel()
 	ids, err := s.backupRepo.backupIDsWithVerificationStatus(VerificationPending)
 	if err != nil {
 		fmt.Printf("Warning: failed to load pending restore checks: %v\n", err)
@@ -166,7 +171,13 @@ func (s *BackupService) runRestoreCheck(backup *Backup, conn *connection.StoredC
 	}
 
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(backup, conn))
-	container, err := s.restoreChecks.docker.start(ctx, target.image, target.port, target.env, false)
+	container, err := s.restoreChecks.docker.start(ctx, target.image, target.port, target.env, false, containerPurpose{
+		service:   "restore-check",
+		prefix:    "velld-restore-check",
+		dbName:    target.conn.DatabaseName,
+		engine:    conn.Type,
+		installID: s.installID(),
+	})
 	if err != nil {
 		return VerificationFailed, fmt.Sprintf("Could not start %s restore check container: %v", target.image, err)
 	}

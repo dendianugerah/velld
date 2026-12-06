@@ -242,11 +242,17 @@ func mysqlLogIndex(name string) (int, string) {
 }
 
 func (s *BackupService) recoverMySQL(ctx context.Context, target *restoreCheckTarget, dir string,
-	base *recoveryBaseline, at time.Time, user, password string,
+	base *recoveryBaseline, at time.Time, user, password string, lease testDatabaseRecord,
 ) (*throwawayContainer, error) {
 	docker := s.restoreChecks.docker
-	container, err := docker.startConfigured(ctx, target.image, target.port, target.env, true,
-		map[string]any{"Cmd": []string{"--event-scheduler=OFF", "--skip-log-bin"}})
+	container, err := docker.startConfigured(ctx, target.image, target.port, target.env, true, containerPurpose{
+		service:   "pitr",
+		prefix:    "velld-pitr",
+		dbName:    base.Database,
+		engine:    "mysql",
+		installID: lease.InstallID,
+		branchID:  lease.ID,
+	}, map[string]any{"Cmd": []string{"--event-scheduler=OFF", "--skip-log-bin"}})
 	if err != nil {
 		return nil, err
 	}

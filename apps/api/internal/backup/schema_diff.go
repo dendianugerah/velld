@@ -154,7 +154,13 @@ func (s *BackupService) readBackupSchema(ctx context.Context, b *Backup, conn *c
 	}
 	target := restoreCheckTargetFor(conn.Type, dump.serverVersion, backupDatabaseName(b, conn))
 	docker := s.restoreChecks.docker
-	container, err := docker.start(ctx, target.image, target.port, target.env, false)
+	container, err := docker.start(ctx, target.image, target.port, target.env, false, containerPurpose{
+		service:   "schema-diff",
+		prefix:    "velld-schema-diff",
+		dbName:    target.conn.DatabaseName,
+		engine:    conn.Type,
+		installID: s.installID(),
+	})
 	if err != nil {
 		return databaseSchema{}, fmt.Errorf("Could not start the schema comparison container: %w", err)
 	}

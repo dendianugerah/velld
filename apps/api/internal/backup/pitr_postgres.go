@@ -108,7 +108,7 @@ func (s *BackupService) capturePostgresBaseline(ctx context.Context, conn *conne
 }
 
 func (s *BackupService) recoverPostgres(ctx context.Context, conn *connection.StoredConnection, target *restoreCheckTarget,
-	dir string, base *recoveryBaseline, at time.Time, user, password string,
+	dir string, base *recoveryBaseline, at time.Time, user, password string, lease testDatabaseRecord,
 ) (*throwawayContainer, error) {
 	archive, err := postgresRecoveryArchive(conn)
 	if err != nil {
@@ -166,7 +166,14 @@ recovery_target_action = 'promote'
 		"Cmd": []string{`while [ ! -f /velld-pitr/ready ]; do sleep 1; done
 exec docker-entrypoint.sh postgres -c config_file=/velld-pitr/postgresql.conf`},
 	}
-	container, err := docker.startConfigured(ctx, target.image, target.port, []string{"PGDATA=/velld-pitr/data"}, true, spec)
+	container, err := docker.startConfigured(ctx, target.image, target.port, []string{"PGDATA=/velld-pitr/data"}, true, containerPurpose{
+		service:   "pitr",
+		prefix:    "velld-pitr",
+		dbName:    base.Database,
+		engine:    "postgresql",
+		installID: lease.InstallID,
+		branchID:  lease.ID,
+	}, spec)
 	if err != nil {
 		return nil, err
 	}

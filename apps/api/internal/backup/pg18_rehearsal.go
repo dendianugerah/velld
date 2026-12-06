@@ -14,6 +14,7 @@ import (
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/common/response"
+	"github.com/dendianugerah/velld/internal/connection"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
@@ -86,7 +87,7 @@ func (s *BackupService) InitializePG18Rehearsals() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	s.restoreChecks.docker.removeContainersBefore(ctx, pg18Label, time.Now())
+	_ = s.restoreChecks.docker.removeOwnedLeftovers(ctx, pg18Label, s.installID())
 	return nil
 }
 
@@ -204,8 +205,15 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		report.Message = err.Error()
 		return
 	}
-	container, err := docker.startConfigured(ctx, target.image, target.port, target.env, false,
-		map[string]any{"Labels": map[string]string{pg18Label: "true"}})
+	dbName := backupDatabaseName(backup, &connection.StoredConnection{DatabaseName: "postgres"})
+	container, err := docker.startConfigured(ctx, target.image, target.port, target.env, false, containerPurpose{
+		service:   "upgrade-check",
+		prefix:    "velld-upgrade-check",
+		dbName:    dbName,
+		engine:    "postgresql",
+		label:     pg18Label,
+		installID: s.installID(),
+	}, nil)
 	if err != nil {
 		report.Message = fmt.Sprintf("Could not start %s: %v", target.image, err)
 		return

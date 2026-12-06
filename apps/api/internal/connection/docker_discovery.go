@@ -134,8 +134,9 @@ type dockerBinding struct {
 type dockerInspect struct {
 	Name   string
 	Config struct {
-		Image string
-		Env   []string
+		Image  string
+		Env    []string
+		Labels map[string]string
 	}
 	State           struct{ Running bool }
 	NetworkSettings struct {
@@ -182,7 +183,17 @@ func dockerImage(image string) (dbType string, port int) {
 	}
 }
 
+func isVelldManagedContainer(labels map[string]string) bool {
+	return labels["velld.managed"] == "true" ||
+		labels["velld.backup-branch"] == "true" ||
+		labels["velld.restore-check"] == "true" ||
+		labels["velld.pg18-rehearsal"] == "true"
+}
+
 func dockerConnection(id string, container dockerInspect, ownNetworks map[string]dockerNetwork, inContainer bool) (dockerCandidate, bool) {
+	if isVelldManagedContainer(container.Config.Labels) {
+		return dockerCandidate{}, false
+	}
 	dbType, port := dockerImage(container.Config.Image)
 	if dbType == "" || !container.State.Running {
 		return dockerCandidate{}, false
