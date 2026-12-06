@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -132,7 +131,7 @@ func TestPostgresBackupRestoreIntegration(t *testing.T) {
 	if err := s.ScheduleBackup(&request); err != nil {
 		t.Fatal(err)
 	}
-	s.executeCronBackup(schedule)
+	s.cronManager.Entry(s.cronEntries[sourceConn.ID]).Job.Run()
 	kept, err := s.backupRepo.GetBackupsByConnectionID(sourceConn.ID)
 	if err != nil || len(kept) != 1 || kept[0].ScheduleID == nil || *kept[0].ScheduleID != schedule.ID.String() {
 		t.Fatalf("expected only the new scheduled backup to remain, got %v (error %v)", kept, err)
@@ -149,12 +148,12 @@ func TestPostgresOlderClientIntegration(t *testing.T) {
 	} else {
 		t.Log(err)
 	}
-	files, err := os.ReadDir(filepath.Join(s.backupDir, common.SanitizeConnectionName(conn.Name)))
+	files, err := os.ReadDir(s.backupDir)
 	if err != nil || len(files) != 0 {
 		t.Fatalf("expected no dump artifact after mismatch; files=%v, error=%v", files, err)
 	}
 	backups, err := s.backupRepo.GetBackupsByConnectionID(conn.ID)
-	if err != nil || len(backups) != 0 {
-		t.Fatalf("expected no backup record after mismatch; backups=%v, error=%v", backups, err)
+	if err != nil || len(backups) != 1 || backups[0].Status != "failed" {
+		t.Fatalf("expected a failed attempt after mismatch; backups=%v, error=%v", backups, err)
 	}
 }

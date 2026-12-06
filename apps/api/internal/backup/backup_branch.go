@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"time"
 
@@ -91,12 +90,12 @@ func (s *BackupService) createBackupBranch(ctx context.Context, id string, userI
 	if err != nil {
 		return nil, fmt.Errorf("Docker is not reachable from the API; check the Docker socket mount: %w", err)
 	}
-	file, temporary, err := s.ensureBackupFileAvailable(backup, userID)
+	file, temporary, err := s.ensureBackupFileAvailable(ctx, backup, userID)
 	if err != nil {
 		return nil, fmt.Errorf("The backup file is unavailable: %w", err)
 	}
 	if temporary {
-		defer os.Remove(file)
+		defer removeTemporaryArtifact(file)
 	}
 	dump, err := inspectDump(conn.Type, file)
 	if err != nil {

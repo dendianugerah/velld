@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,10 +12,49 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
 )
+
+func TestPostgresToolsMatchConnectionTLS(t *testing.T) {
+	dir := useTestClientDir(t)
+	writeTestClient(t, dir, "pg_dump", "")
+	writeTestClient(t, dir, "psql", "")
+	t.Setenv("PGSSLMODE", "allow")
+	t.Setenv("PGSERVICE", "unrelated")
+	t.Setenv("MYSQL_PWD", "unrelated")
+	s := &BackupService{}
+	for _, tc := range []struct {
+		tls  bool
+		mode string
+	}{{true, "require"}, {false, "disable"}} {
+		conn := &connection.StoredConnection{Type: "postgresql", SSL: tc.tls, DatabaseName: "Inventory 2026"}
+		for _, cmd := range []*exec.Cmd{s.createPgDumpCmd(conn), s.createPsqlRestoreCmd(conn)} {
+			if !slices.Contains(cmd.Env, "PGSSLMODE="+tc.mode) || slices.Contains(cmd.Env, "PGSERVICE=unrelated") ||
+				slices.Contains(cmd.Env, "MYSQL_PWD=unrelated") || !slices.Contains(cmd.Args, "dbname='Inventory 2026'") {
+				t.Fatalf("incorrect TLS, credentials or database argument: %v %v", cmd.Args, cmd.Env)
+			}
+		}
+	}
+}
+
+func TestDumpHonorsOperationCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake client is a shell script")
+	}
+	dir := useTestClientDir(t)
+	writeTestClient(t, dir, "mysqldump", "#!/bin/sh\nexec sleep 30\n")
+	s := &BackupService{}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := s.runDumpContext(ctx, &connection.StoredConnection{Type: "mysql", Host: "localhost", Port: 3306}, filepath.Join(dir, "backup.sql"))
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Fatalf("dump did not stop promptly on cancellation: elapsed=%v, err=%v, ctx=%v", time.Since(start), err, ctx.Err())
+	}
+}
 
 func useTestClientDir(t *testing.T) string {
 	t.Helper()

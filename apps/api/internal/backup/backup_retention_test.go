@@ -71,7 +71,7 @@ func TestRetentionCountSchedule(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/backups/schedule", strings.NewReader(
 			`{"connection_id":"`+conn.ID+`","cron_schedule":"0 0 0 1 1 *",`+policy+`}`))
-		handler.ScheduleBackup(rec, req)
+		handler.ScheduleBackup(rec, backupRequestAs(req, conn.UserID))
 		if rec.Code != status {
 			t.Fatalf("schedule response = %d, want %d: %s", rec.Code, status, rec.Body)
 		}

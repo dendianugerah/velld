@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -20,8 +19,8 @@ import (
 )
 
 const (
-	upgradeCheckImage = "postgres:latest"
-	pg18Label         = "velld.pg18-rehearsal"
+	latestPostgresRehearsalImage = "postgres:latest"
+	pg18Label                    = "velld.pg18-rehearsal"
 )
 
 type pg18Issue struct {
@@ -32,6 +31,8 @@ type pg18Issue struct {
 
 type pg18Report struct {
 	TargetVersion string      `json:"target_version"`
+	TargetImage   string      `json:"target_image,omitempty"`
+	TargetImageID string      `json:"target_image_id,omitempty"`
 	SourceVersion string      `json:"source_version,omitempty"`
 	Status        string      `json:"status"`
 	Message       string      `json:"message,omitempty"`
@@ -41,7 +42,7 @@ type pg18Report struct {
 }
 
 func newPG18Report(status string) pg18Report {
-	return pg18Report{TargetVersion: "latest", Status: status, Issues: []pg18Issue{}}
+	return pg18Report{TargetVersion: "latest", TargetImage: latestPostgresRehearsalImage, Status: status, Issues: []pg18Issue{}}
 }
 
 func (r *BackupRepository) queuePG18Report(id string, report pg18Report) (bool, error) {
@@ -179,13 +180,13 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		report.Message = fmt.Sprintf("Docker is not reachable from the API; check the Docker socket mount: %v", err)
 		return
 	}
-	file, temporary, err := s.ensureBackupFileAvailable(backup, userID)
+	file, temporary, err := s.ensureBackupFileAvailable(ctx, backup, userID)
 	if err != nil {
 		report.Message = fmt.Sprintf("Backup file is unavailable: %v", err)
 		return
 	}
 	if temporary {
-		defer os.Remove(file)
+		defer removeTemporaryArtifact(file)
 	}
 	dump, err := inspectDump("postgresql", file)
 	if err != nil {
@@ -198,7 +199,7 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		return
 	}
 	target := restoreCheckTargetFor("postgresql", "", "velld_rehearsal")
-	target.image = upgradeCheckImage
+	target.image = latestPostgresRehearsalImage
 	if err := docker.pullImage(ctx, target.image); err != nil {
 		report.Message = err.Error()
 		return
@@ -210,6 +211,12 @@ func (s *BackupService) runPG18Rehearsal(backup *Backup, userID uuid.UUID, repor
 		return
 	}
 	defer docker.remove(container.id)
+	inspection, err := docker.inspectContainer(ctx, container.id)
+	if err != nil || inspection.Image == "" {
+		report.Message = fmt.Sprintf("Could not identify the target PostgreSQL image: %v", err)
+		return
+	}
+	report.TargetImageID = inspection.Image
 	target.conn.Host, target.conn.Port = container.host, container.port
 	if err := prepareRestoreTarget(ctx, &target, dump); err != nil {
 		report.Message = err.Error()

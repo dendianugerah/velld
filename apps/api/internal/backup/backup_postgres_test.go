@@ -43,21 +43,19 @@ func TestPostgresDumpChecksVersionBeforeWritingCompressedOutput(t *testing.T) {
 		t.Skip("fake client commands are shell scripts")
 	}
 	dir := useTestClientDir(t)
-	t.Setenv("VELLD_TEST_SERVER_VERSION", "160001")
-	writeTestClient(t, dir, "psql", "#!/bin/sh\nprintf '%s\\n' \"$VELLD_TEST_SERVER_VERSION\"\n")
+	writeTestClient(t, dir, "psql", "#!/bin/sh\nprintf '160001\\n'\n")
 	const sql = "CREATE TABLE example (id bigint);"
 	writeTestClient(t, dir, "pg_dump", `#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "pg_dump (PostgreSQL) 15.12"
   exit 0
 fi
-touch "$VELLD_TEST_DUMP_STARTED"
+touch "$(dirname "$0")/dump-started"
 printf '%s' '`+sql+`'
 `)
 	started := filepath.Join(dir, "dump-started")
-	t.Setenv("VELLD_TEST_DUMP_STARTED", started)
 	path := filepath.Join(dir, "backup.sql.gz")
-	conn := &connection.StoredConnection{Type: "postgresql", Host: "localhost", DatabaseName: "example"}
+	conn := &connection.StoredConnection{Type: "postgresql", Host: "localhost", Port: 5432, DatabaseName: "example"}
 	s := &BackupService{}
 	if err := s.runDump(conn, path); err == nil || !strings.Contains(err.Error(), "version mismatch") {
 		t.Fatalf("got %v, want version mismatch error", err)
@@ -68,7 +66,7 @@ printf '%s' '`+sql+`'
 		}
 	}
 
-	t.Setenv("VELLD_TEST_SERVER_VERSION", "150016")
+	writeTestClient(t, dir, "psql", "#!/bin/sh\nprintf '150016\\n'\n")
 	if err := s.runDump(conn, path); err != nil {
 		t.Fatal(err)
 	}

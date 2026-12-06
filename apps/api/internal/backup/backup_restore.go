@@ -1,17 +1,18 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/dendianugerah/velld/internal/connection"
 	"github.com/dendianugerah/velld/internal/sqlite"
+	"github.com/google/uuid"
 )
 
 type RestoreRequest struct {
@@ -28,32 +29,40 @@ var restoreTools = map[string]string{
 
 // RestoreBackup restores a backup to a target database connection
 func (s *BackupService) RestoreBackup(backupID string, connectionID string) error {
-	backup, err := s.backupRepo.GetBackup(backupID)
+	conn, err := s.connStorage.GetConnection(connectionID)
 	if err != nil {
-		return fmt.Errorf("failed to get backup: %v", err)
+		return err
 	}
+	return s.restoreOwnedBackup(context.Background(), backupID, connectionID, conn.UserID)
+}
 
+func (s *BackupService) restoreOwnedBackup(ctx context.Context, backupID, connectionID string, owner uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Hour)
+	defer cancel()
+	backup, err := s.backupRepo.getBackup(backupID, &owner)
+	if err != nil {
+		return err
+	}
+	if err := s.checkConnectionOwner(connectionID, owner); err != nil {
+		return err
+	}
 	conn, err := s.connStorage.GetConnection(connectionID)
 	if err != nil {
 		return fmt.Errorf("failed to get connection: %v", err)
 	}
 
 	// Ensure backup file is available (local or download from S3)
-	filePath, isTemp, err := s.ensureBackupFileAvailable(backup, conn.UserID)
+	filePath, isTemp, err := s.ensureBackupFileAvailable(ctx, backup, owner)
 	if err != nil {
 		return err
 	}
 
 	// Clean up temp file after restore if needed
 	if isTemp {
-		defer func() {
-			if err := os.Remove(filePath); err != nil {
-				fmt.Printf("Warning: Failed to remove temp file %s: %v\n", filePath, err)
-			}
-		}()
+		defer removeTemporaryArtifact(filePath)
 	}
 
-	_, err = s.restoreFile(context.Background(), conn, filePath)
+	_, err = s.restoreFile(ctx, conn, filePath)
 	return err
 }
 
@@ -64,6 +73,9 @@ func (s *BackupService) restoreFile(ctx context.Context, conn *connection.Stored
 func (s *BackupService) executeRestore(ctx context.Context, conn *connection.StoredConnection, filePath string, collectPostgresDiagnostics bool) ([]byte, error) {
 	if conn.Type == "sqlite" {
 		return nil, sqlite.Restore(ctx, filePath, conn.DatabaseName)
+	}
+	if err := validateToolConnection(conn); err != nil {
+		return nil, err
 	}
 	if err := s.verifyRestoreTools(conn.Type); err != nil {
 		return nil, err
@@ -125,15 +137,11 @@ func (s *BackupService) executeRestore(ctx context.Context, conn *connection.Sto
 		return nil, fmt.Errorf("restore tool not found for %s. Please ensure %s is installed", conn.Type, restoreTools[conn.Type])
 	}
 
-	restore := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
-	restore.Stdin, restore.Env = cmd.Stdin, cmd.Env
+	restore := operationCommand(ctx, cmd)
 	if collectPostgresDiagnostics {
-		var diagnostics bytes.Buffer
-		restore.Stderr = &diagnostics
-		err := restore.Run()
-		return diagnostics.Bytes(), err
+		return boundedOutput(restore, true)
 	}
-	output, err := restore.CombinedOutput()
+	output, err := boundedOutput(restore, false)
 	return output, s.validateRestoreOutput(conn.Type, conn.DatabaseName, output, err)
 }
 
@@ -263,6 +271,7 @@ func (s *BackupService) createMySQLRestoreCmd(conn *connection.StoredConnection)
 	binPath := filepath.Join(binaryPath, common.GetPlatformExecutableName(restoreTools[conn.Type]))
 
 	args := []string{
+		"--no-defaults", "--protocol=TCP",
 		"-h", conn.Host,
 		"-P", fmt.Sprintf("%d", conn.Port),
 		"-u", conn.Username,
@@ -270,10 +279,10 @@ func (s *BackupService) createMySQLRestoreCmd(conn *connection.StoredConnection)
 
 	args = append(args, mariaDBTLSArgs(conn.SSL)...)
 
-	args = append(args, conn.DatabaseName)
+	args = append(args, "--", conn.DatabaseName)
 
 	cmd := exec.Command(binPath, args...)
-	cmd.Env = append(os.Environ(), "MYSQL_PWD="+conn.Password)
+	cmd.Env = append(clientEnvironment(), "MYSQL_PWD="+conn.Password)
 	return cmd
 }
 
@@ -286,18 +295,21 @@ func (s *BackupService) createMongoRestoreCmd(conn *connection.StoredConnection,
 	binPath := filepath.Join(binaryPath, common.GetPlatformExecutableName(restoreTools["mongodb"]))
 
 	args := []string{
-		"--host", conn.Host,
+		"--host=" + conn.Host,
 		"--port", fmt.Sprintf("%d", conn.Port),
 		"--nsInclude", conn.DatabaseName + ".*",
 		"--archive=" + backupPath,
 	}
+	if conn.SSL {
+		args = append(args, "--ssl")
+	}
 
 	if conn.Username != "" {
-		args = append(args, "--username", conn.Username)
+		args = append(args, "--username="+conn.Username)
 	}
 
 	if conn.MongoAuthSource != "" {
-		args = append(args, "--authenticationDatabase", conn.MongoAuthSource)
+		args = append(args, "--authenticationDatabase="+conn.MongoAuthSource)
 	}
 
 	return mongoToolCmd(binPath, conn.Password, args)

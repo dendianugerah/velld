@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/dendianugerah/velld/internal/common"
@@ -142,12 +141,12 @@ func (s *BackupService) compareSchemas(ctx context.Context, userID uuid.UUID, id
 }
 
 func (s *BackupService) readBackupSchema(ctx context.Context, b *Backup, conn *connection.StoredConnection) (databaseSchema, error) {
-	file, temporary, err := s.ensureBackupFileAvailable(b, conn.UserID)
+	file, temporary, err := s.ensureBackupFileAvailable(ctx, b, conn.UserID)
 	if err != nil {
 		return databaseSchema{}, fmt.Errorf("The backup file is unavailable: %w", err)
 	}
 	if temporary {
-		defer os.Remove(file)
+		defer removeTemporaryArtifact(file)
 	}
 	dump, err := inspectDump(conn.Type, file)
 	if err != nil {

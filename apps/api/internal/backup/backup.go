@@ -3,7 +3,6 @@ package backup
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -26,6 +25,23 @@ func NewBackupHandler(bs *BackupService) *BackupHandler {
 	}
 }
 
+func (h *BackupHandler) authorizeConnection(w http.ResponseWriter, r *http.Request, id string) bool {
+	owner, err := common.GetUserIDFromContext(r.Context())
+	if err != nil {
+		response.SendError(w, http.StatusUnauthorized, "Authentication required")
+		return false
+	}
+	if err := h.backupService.checkConnectionOwner(id, owner); err != nil {
+		if err == sql.ErrNoRows {
+			response.SendError(w, http.StatusNotFound, "Connection not found")
+		} else {
+			response.SendError(w, http.StatusInternalServerError, "Could not check connection ownership")
+		}
+		return false
+	}
+	return true
+}
+
 func (h *BackupHandler) CreateBackup(w http.ResponseWriter, r *http.Request) {
 	var req BackupRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -33,7 +49,10 @@ func (h *BackupHandler) CreateBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backup, err := h.backupService.CreateBackup(req.ConnectionID)
+	if !h.authorizeConnection(w, r, req.ConnectionID) {
+		return
+	}
+	backup, err := h.backupService.createBackup(r.Context(), req.ConnectionID)
 	if err != nil {
 		response.SendError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -78,13 +97,9 @@ func (h *BackupHandler) DeleteBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.backupService.DeleteBackup(backupID, userID); err != nil {
+	if err := h.backupService.deleteBackup(r.Context(), backupID, userID); err != nil {
 		if err == sql.ErrNoRows {
 			response.SendError(w, http.StatusNotFound, "Backup not found")
-			return
-		}
-		if err.Error() == "unauthorized" {
-			response.SendError(w, http.StatusForbidden, "Not authorized to delete this backup")
 			return
 		}
 		response.SendError(w, http.StatusInternalServerError, err.Error())
@@ -165,6 +180,9 @@ func (h *BackupHandler) ScheduleBackup(w http.ResponseWriter, r *http.Request) {
 		response.SendError(w, http.StatusBadRequest, "cron_schedule is required")
 		return
 	}
+	if !h.authorizeConnection(w, r, req.ConnectionID) {
+		return
+	}
 	err := h.backupService.ScheduleBackup(&req)
 	if err != nil {
 		if err == errInvalidRetention {
@@ -182,6 +200,9 @@ func (h *BackupHandler) DisableBackupSchedule(w http.ResponseWriter, r *http.Req
 	vars := mux.Vars(r)
 	connectionID := vars["connection_id"]
 
+	if !h.authorizeConnection(w, r, connectionID) {
+		return
+	}
 	err := h.backupService.DisableBackupSchedule(connectionID)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -207,6 +228,9 @@ func (h *BackupHandler) UpdateBackupSchedule(w http.ResponseWriter, r *http.Requ
 
 	if req.CronSchedule == "" {
 		response.SendError(w, http.StatusBadRequest, "cron_schedule is required")
+		return
+	}
+	if !h.authorizeConnection(w, r, connectionID) {
 		return
 	}
 	err := h.backupService.UpdateBackupSchedule(connectionID, &req)
@@ -236,7 +260,7 @@ func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backup, err := h.backupService.GetBackup(backupID)
+	backup, err := h.backupService.backupRepo.getBackup(backupID, &userID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			response.SendError(w, http.StatusNotFound, "Backup not found")
@@ -247,7 +271,7 @@ func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ensure backup file is available (local or download from S3)
-	filePath, isTemp, err := h.backupService.ensureBackupFileAvailable(backup, userID)
+	filePath, isTemp, err := h.backupService.ensureBackupFileAvailable(r.Context(), backup, userID)
 	if err != nil {
 		response.SendError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -255,11 +279,7 @@ func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 
 	// Clean up temp file after download if needed
 	if isTemp {
-		defer func() {
-			if err := os.Remove(filePath); err != nil {
-				fmt.Printf("Warning: Failed to remove temp file %s: %v\n", filePath, err)
-			}
-		}()
+		defer removeTemporaryArtifact(filePath)
 	}
 
 	file, err := os.Open(filePath)
@@ -297,8 +317,17 @@ func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.backupService.RestoreBackup(req.BackupID, req.ConnectionID)
+	owner, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
+		response.SendLoggedError(w, r, http.StatusUnauthorized, "Authentication required")
+		return
+	}
+	err = h.backupService.restoreOwnedBackup(r.Context(), req.BackupID, req.ConnectionID, owner)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			response.SendLoggedError(w, r, http.StatusNotFound, "Backup or target connection not found")
+			return
+		}
 		response.SendLoggedError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}

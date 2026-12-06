@@ -152,12 +152,12 @@ func (s *BackupService) runRestoreCheck(backup *Backup, conn *connection.StoredC
 		return VerificationSkipped, "Docker is not reachable from the API; mount /var/run/docker.sock to enable restore checks"
 	}
 
-	filePath, isTemp, err := s.ensureBackupFileAvailable(backup, conn.UserID)
+	filePath, isTemp, err := s.ensureBackupFileAvailable(ctx, backup, conn.UserID)
 	if err != nil {
 		return VerificationFailed, fmt.Sprintf("Backup file is unavailable: %v", err)
 	}
 	if isTemp {
-		defer os.Remove(filePath)
+		defer removeTemporaryArtifact(filePath)
 	}
 
 	dump, err := inspectDump(conn.Type, filePath)
@@ -210,6 +210,9 @@ func prepareRestoreTarget(ctx context.Context, target *restoreCheckTarget, dump 
 }
 
 func backupDatabaseName(backup *Backup, conn *connection.StoredConnection) string {
+	if backup.DatabaseName != nil {
+		return *backup.DatabaseName
+	}
 	const timestampSuffix = len("_20060102_150405")
 	name := filepath.Base(backup.Path)
 	if i := strings.LastIndex(name, "_"+backup.ID.String()); i > timestampSuffix {

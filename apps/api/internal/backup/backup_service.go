@@ -2,11 +2,13 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dendianugerah/velld/internal/common"
@@ -21,10 +23,14 @@ type BackupService struct {
 	backupDir       string
 	backupRepo      *BackupRepository
 	cronManager     *cron.Cron
-	cronEntries     map[string]cron.EntryID // map[scheduleID]entryID
+	scheduleMu      sync.Mutex
+	cronEntries     map[string]cron.EntryID
+	scheduledRuns   map[string]bool
 	settingsService *settings.SettingsService
 	cryptoService   *common.EncryptionService
 	restoreChecks   *restoreCheckRunner
+	syncMu          sync.Mutex
+	activeSyncs     map[uuid.UUID]chan struct{}
 }
 
 func NewBackupService(
@@ -47,6 +53,8 @@ func NewBackupService(
 		cryptoService:   cryptoService,
 		cronManager:     cronManager,
 		cronEntries:     make(map[string]cron.EntryID),
+		scheduledRuns:   make(map[string]bool),
+		activeSyncs:     make(map[uuid.UUID]chan struct{}),
 		restoreChecks:   newRestoreCheckRunner(),
 	}
 
@@ -54,241 +62,162 @@ func NewBackupService(
 	if err := service.recoverSchedules(); err != nil {
 		fmt.Printf("Error recovering schedules: %v\n", err)
 	}
+	cronManager.Schedule(cron.Every(5*time.Minute), cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob(service.retryBackupSync)))
 
 	cronManager.Start()
 	return service
 }
 
-func (s *BackupService) recoverSchedules() error {
-	schedules, err := s.backupRepo.GetAllActiveSchedules()
-	if err != nil {
-		return fmt.Errorf("failed to get active schedules: %v", err)
-	}
-
-	now := time.Now()
-	for _, schedule := range schedules {
-		scheduleID := schedule.ID.String()
-
-		// Check if we missed any backups
-		if schedule.NextRunTime != nil && schedule.NextRunTime.Before(now) {
-			// Execute a backup immediately for missed schedule
-			go s.executeCronBackup(schedule)
-		}
-
-		// Re-register the cron job
-		entryID, err := s.cronManager.AddFunc(schedule.CronSchedule, func() {
-			s.executeCronBackup(schedule)
-		})
-		if err != nil {
-			fmt.Printf("Error re-registering schedule %s: %v\n", scheduleID, err)
-			continue
-		}
-
-		s.cronEntries[scheduleID] = entryID
-	}
-
-	return nil
+func (s *BackupService) CreateBackup(connectionID string) (*Backup, error) {
+	return s.createBackup(context.Background(), connectionID)
 }
 
-func (s *BackupService) CreateBackup(connectionID string) (*Backup, error) {
+func (s *BackupService) createBackup(ctx context.Context, connectionID string) (*Backup, error) {
+	backups, err := s.runBackup(ctx, connectionID, nil)
+	if err != nil {
+		if notifyErr := s.createFailureNotification(connectionID, err); notifyErr != nil {
+			fmt.Printf("Error creating failure notification: %v\n", notifyErr)
+		}
+	}
+	if len(backups) == 0 {
+		return nil, err
+	}
+	return backups[0], err
+}
+
+func (s *BackupService) runBackup(ctx context.Context, connectionID string, scheduleID *string) ([]*Backup, error) {
 	conn, err := s.connStorage.GetConnection(connectionID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %v", err)
+		return nil, fmt.Errorf("failed to get connection: %w", err)
 	}
-
-	// Check if multi-database backup is needed
+	databases := []string{conn.DatabaseName}
 	if conn.Type != "d1" && conn.Type != "sqlite" && len(conn.SelectedDatabases) > 0 {
-		// Create backups for all selected databases
-		return s.createMultiDatabaseBackup(conn)
+		databases = conn.SelectedDatabases
 	}
-
-	// Single database backup
-	return s.createSingleDatabaseBackup(conn, conn.DatabaseName)
+	return s.runBackupDatabases(ctx, conn, databases, scheduleID)
 }
 
-func (s *BackupService) createMultiDatabaseBackup(conn *connection.StoredConnection) (*Backup, error) {
-	if err := s.verifyBackupTools(conn.Type); err != nil {
+func (s *BackupService) runBackupDatabases(ctx context.Context, conn *connection.StoredConnection, databases []string, scheduleID *string) ([]*Backup, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Hour)
+	defer cancel()
+
+	runID, start := uuid.NewString(), time.Now()
+	if err := s.backupRepo.startBackupRun(runID, conn.ID, scheduleID, len(databases), start); err != nil {
 		return nil, err
 	}
 
-	tunnel, effectiveHost, effectivePort, err := s.setupSSHTunnelIfNeeded(conn)
-	if err != nil {
-		return nil, fmt.Errorf("failed to setup SSH tunnel: %v", err)
-	}
-	if tunnel != nil {
-		defer tunnel.Stop()
-		conn.Host = effectiveHost
-		conn.Port = effectivePort
-	}
-
-	connectionFolder := filepath.Join(s.backupDir, common.SanitizeConnectionName(conn.Name))
-	if err := os.MkdirAll(connectionFolder, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create connection backup folder: %v", err)
-	}
-
-	timestamp := time.Now().Format("20060102_150405")
-	startTime := time.Now()
-
-	var failedDatabases []string
-	var successfulBackups []*Backup
-	var firstFailure error
-
-	for _, dbName := range conn.SelectedDatabases {
-		backupID := uuid.New()
-		filename := backupFilename(conn.Type, dbName, timestamp, backupID)
-		backupPath := filepath.Join(connectionFolder, filename)
-
-		tempConn := *conn
-		tempConn.DatabaseName = dbName
-
-		if err := s.runDump(&tempConn, backupPath); err != nil {
-			fmt.Printf("Warning: Failed to backup database '%s': %v\n", dbName, err)
-			if firstFailure == nil {
-				firstFailure = err
-			}
-			failedDatabases = append(failedDatabases, dbName)
-			continue
+	setupErr := s.verifyBackupTools(conn.Type)
+	effective := *conn
+	if setupErr == nil {
+		tunnel, host, port, err := s.setupSSHTunnelIfNeeded(conn)
+		setupErr = err
+		if tunnel != nil {
+			defer tunnel.Stop()
+			effective.Host, effective.Port = host, port
 		}
+	}
 
-		fileInfo, err := os.Stat(backupPath)
+	var completed []*Backup
+	var runErr error
+	for _, name := range databases {
+		effective.DatabaseName = name
+		backup, err := s.createBackupAttempt(ctx, &effective, runID, scheduleID, setupErr)
+		if backup != nil && backup.Status == "completed" {
+			completed = append(completed, backup)
+		}
 		if err != nil {
-			fmt.Printf("Warning: Failed to get file info for database '%s': %v\n", dbName, err)
-			failedDatabases = append(failedDatabases, dbName)
-			continue
+			runErr = errors.Join(runErr, fmt.Errorf("database %q: %w", name, err))
 		}
-
-		backup := &Backup{
-			ID:           backupID,
-			ConnectionID: conn.ID,
-			StartedTime:  startTime,
-			Status:       "completed",
-			Path:         backupPath,
-			Size:         fileInfo.Size(),
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		}
-
-		now := time.Now()
-		backup.CompletedTime = &now
-
-		if err := s.uploadToS3IfEnabled(backup, conn.UserID, conn.Name); err != nil {
-			fmt.Printf("Warning: Failed to upload backup '%s' to S3: %v\n", dbName, err)
-		}
-
-		if err := s.backupRepo.CreateBackup(backup); err != nil {
-			fmt.Printf("Warning: Failed to save backup record for '%s': %v\n", dbName, err)
-			failedDatabases = append(failedDatabases, dbName)
-			continue
-		}
-
-		s.queueRestoreCheck(backup)
-		successfulBackups = append(successfulBackups, backup)
 	}
 
-	if len(successfulBackups) == 0 {
-		if firstFailure != nil {
-			return nil, fmt.Errorf("all database backups failed (%v): %w", failedDatabases, firstFailure)
+	status := "completed"
+	if runErr != nil {
+		status = "partial"
+		if len(completed) == 0 {
+			status = "failed"
 		}
-		if len(failedDatabases) > 0 {
-			return nil, fmt.Errorf("all database backups failed: %v", failedDatabases)
-		}
-		return nil, fmt.Errorf("all database backups failed")
 	}
-
-	if len(failedDatabases) > 0 {
-		fmt.Printf("Multi-database backup completed with some failures: %d/%d databases backed up successfully, %d failed: %v\n",
-			len(successfulBackups), len(conn.SelectedDatabases), len(failedDatabases), failedDatabases)
-	} else {
-		fmt.Printf("Multi-database backup completed: %d/%d databases backed up successfully\n",
-			len(successfulBackups), len(conn.SelectedDatabases))
-	}
-
-	return successfulBackups[0], nil
+	finishErr := s.backupRepo.finishBackupRun(runID, status, len(completed), runErr)
+	return completed, errors.Join(runErr, finishErr)
 }
 
-func (s *BackupService) createSingleDatabaseBackup(conn *connection.StoredConnection, dbName string) (*Backup, error) {
-	if err := s.verifyBackupTools(conn.Type); err != nil {
-		return nil, err
-	}
-
-	// Setup SSH tunnel if enabled
-	tunnel, effectiveHost, effectivePort, err := s.setupSSHTunnelIfNeeded(conn)
-	if err != nil {
-		return nil, fmt.Errorf("failed to setup SSH tunnel: %v", err)
-	}
-	if tunnel != nil {
-		defer tunnel.Stop()
-		// Update connection to use tunnel
-		conn.Host = effectiveHost
-		conn.Port = effectivePort
-	}
-
-	backupID := uuid.New()
-	timestamp := time.Now().Format("20060102_150405")
-	filename := backupFilename(conn.Type, dbName, timestamp, backupID)
-
-	connectionFolder := filepath.Join(s.backupDir, common.SanitizeConnectionName(conn.Name))
-	if err := os.MkdirAll(connectionFolder, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create connection backup folder: %v", err)
-	}
-
-	backupPath := filepath.Join(connectionFolder, filename)
-
+func (s *BackupService) createBackupAttempt(ctx context.Context, conn *connection.StoredConnection, runID string, scheduleID *string, setupErr error) (*Backup, error) {
+	id, now := uuid.New(), time.Now()
+	name := conn.DatabaseName
 	backup := &Backup{
-		ID:           backupID,
-		ConnectionID: conn.ID,
-		StartedTime:  time.Now(),
-		Status:       "in_progress",
-		Path:         backupPath,
-		CreatedAt:    time.Now(),
-		UpdatedAt:    time.Now(),
+		ID: id, RunID: &runID, ConnectionID: conn.ID, DatabaseName: &name,
+		ScheduleID: scheduleID, Path: filepath.Join(s.backupDir, backupFilename(conn.Type, id)),
+		Status: "in_progress", StartedTime: now, CreatedAt: now, UpdatedAt: now,
 	}
-
-	if err := s.runDump(conn, backupPath); err != nil {
-		if conn.Type == "sqlite" {
-			return nil, fmt.Errorf("backup failed for sqlite database '%s': %w", dbName, err)
-		}
-		return nil, fmt.Errorf("backup failed for %s database '%s' on %s:%d: %w",
-			conn.Type, dbName, conn.Host, conn.Port, err)
-	}
-
-	// Get file size
-	fileInfo, err := os.Stat(backupPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get backup file info: %v", err)
-	}
-
-	backup.Size = fileInfo.Size()
-	backup.Status = "completed"
-	now := time.Now()
-	backup.CompletedTime = &now
-
-	if err := s.uploadToS3IfEnabled(backup, conn.UserID, conn.Name); err != nil {
-		fmt.Printf("Warning: Failed to upload backup to S3: %v\n", err)
-	}
-
 	if err := s.backupRepo.CreateBackup(backup); err != nil {
-		return nil, fmt.Errorf("failed to save backup: %v", err)
+		return nil, fmt.Errorf("record backup attempt: %w", err)
 	}
-	s.queueRestoreCheck(backup)
 
-	return backup, nil
+	err := setupErr
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		var root string
+		root, err = filepath.EvalSymlinks(s.backupDir)
+		if err == nil {
+			err = s.runDumpContext(ctx, conn, filepath.Join(root, filepath.Base(backup.Path)))
+		}
+	}
+	if err == nil {
+		var info os.FileInfo
+		info, err = os.Stat(backup.Path)
+		if err == nil {
+			backup.Size = info.Size()
+		}
+	}
+	backup.Status = "completed"
+	if err != nil {
+		backup.Status = "failed"
+		message := err.Error()
+		backup.ErrorMessage = &message
+		_ = s.removeArtifact(backup.Path)
+	} else {
+		status := remotePending
+		backup.RemoteStatus = &status
+	}
+	end := time.Now()
+	backup.CompletedTime, backup.UpdatedAt = &end, end
+	if saveErr := s.backupRepo.finishBackupAttempt(backup); saveErr != nil {
+		return nil, errors.Join(err, fmt.Errorf("record backup outcome: %w", saveErr))
+	}
+	if err != nil {
+		return backup, err
+	}
+
+	syncErr := s.syncBackup(ctx, backup, conn)
+	s.queueRestoreCheck(backup)
+	return backup, syncErr
 }
 
 func (s *BackupService) runDump(conn *connection.StoredConnection, path string) error {
+	return s.runDumpContext(context.Background(), conn, path)
+}
+
+func (s *BackupService) runDumpContext(ctx context.Context, conn *connection.StoredConnection, path string) error {
+	if conn.Type != "d1" && conn.Type != "sqlite" {
+		if err := validateToolConnection(conn); err != nil {
+			return err
+		}
+	}
 	var cmd *exec.Cmd
 	switch conn.Type {
 	case "d1":
-		return writeD1Backup(conn, path)
+		return writeD1Backup(ctx, conn, path)
 	case "sqlite":
-		return writeSQLiteBackup(conn, path)
+		return writeSQLiteBackup(ctx, conn, path)
 	case "postgresql":
 		cmd = s.createPgDumpCmd(conn)
 		if cmd != nil {
-			if err := s.verifyPostgresVersion(conn, cmd); err != nil {
+			if err := s.verifyPostgresVersion(ctx, conn, cmd); err != nil {
 				return err
 			}
-			return writePostgresBackup(cmd, path)
+			return writePostgresBackup(operationCommand(ctx, cmd), path)
 		}
 	case "mysql", "mariadb":
 		cmd = s.createMySQLDumpCmd(conn, path)
@@ -306,71 +235,69 @@ func (s *BackupService) runDump(conn *connection.StoredConnection, path string) 
 	if cmd == nil {
 		return fmt.Errorf("backup tool not found for %s; install %s", conn.Type, requiredTools[conn.Type])
 	}
-	output, err := cmd.CombinedOutput()
+	output, err := boundedOutput(operationCommand(ctx, cmd), false)
 	if err != nil && len(output) != 0 {
 		return fmt.Errorf("%w: %s", err, output)
 	}
 	return err
 }
 
-func backupFilename(dbType, dbName, timestamp string, backupID uuid.UUID) string {
-	extension := ".sql"
-	name := dbName
-	switch dbType {
-	case "postgresql":
-		extension = ".sql.gz"
-	case "mongodb":
-		extension = ".archive"
-	case "sqlite":
-		extension = ".db"
-		base := strings.TrimSuffix(filepath.Base(dbName), filepath.Ext(dbName))
-		name = common.SanitizeConnectionName(base)
-		if name == "" {
-			name = "sqlite"
-		}
-	}
-	return name + "_" + timestamp + "_" + backupID.String() + extension
-}
-
 func (s *BackupService) GetBackup(id string) (*Backup, error) {
 	return s.backupRepo.GetBackup(id)
 }
 
+func (s *BackupService) checkConnectionOwner(id string, owner uuid.UUID) error {
+	var found int
+	return s.backupRepo.db.QueryRow("SELECT 1 FROM connections WHERE id = $1 AND user_id = $2", id, owner).Scan(&found)
+}
+
 func (s *BackupService) DeleteBackup(backupID string, userID uuid.UUID) error {
-	backup, err := s.backupRepo.GetBackup(backupID)
+	return s.deleteBackup(context.Background(), backupID, userID)
+}
+
+func (s *BackupService) deleteBackup(ctx context.Context, backupID string, userID uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	backup, err := s.backupRepo.getBackup(backupID, &userID)
 	if err != nil {
 		return err
 	}
-
-	// Verify ownership via the connection
-	conn, err := s.connStorage.GetConnection(backup.ConnectionID)
+	release, err := s.lockBackupSync(ctx, backup.ID)
 	if err != nil {
-		return fmt.Errorf("failed to verify backup ownership: %v", err)
+		return err
 	}
-	if conn.UserID != userID {
-		return fmt.Errorf("unauthorized")
+	defer release()
+	backup, err = s.backupRepo.getBackup(backupID, &userID)
+	if err != nil {
+		return err
 	}
-
-	// Delete from S3 if an object key exists
-	if backup.S3ObjectKey != nil && *backup.S3ObjectKey != "" {
+	if backup.Status == "in_progress" {
+		return fmt.Errorf("cannot delete a backup in progress")
+	}
+	localShared, remoteShared, err := s.backupRepo.backupArtifactsAreShared(backup)
+	if err != nil {
+		return err
+	}
+	if !remoteShared && backup.S3ObjectKey != nil && *backup.S3ObjectKey != "" {
 		userSettings, err := s.settingsService.GetUserSettingsInternal(userID)
-		if err == nil && userSettings.S3Enabled {
-			ctx := context.Background()
+		if err != nil {
+			return err
+		}
+		if userSettings.S3Enabled {
 			s3Storage, err := s.settingsService.OpenStorage(ctx, userSettings)
-			if err == nil {
-				if err := s3Storage.DeleteFile(ctx, *backup.S3ObjectKey); err != nil {
-					fmt.Printf("Warning: failed to delete S3 object %s: %v\n", *backup.S3ObjectKey, err)
-				}
+			if err != nil {
+				return err
+			}
+			if err := s3Storage.DeleteFile(ctx, *backup.S3ObjectKey); err != nil {
+				return err
 			}
 		}
 	}
 
 	// Delete local file if it exists
-	if backup.Path != "" {
-		if _, err := os.Stat(backup.Path); err == nil {
-			if err := os.Remove(backup.Path); err != nil {
-				fmt.Printf("Warning: failed to delete local backup file %s: %v\n", backup.Path, err)
-			}
+	if !localShared && backup.Path != "" {
+		if err := s.removeArtifact(backup.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 
@@ -391,52 +318,18 @@ func (s *BackupService) GetAllBackupsWithPagination(opts BackupListOptions) ([]*
 	return s.backupRepo.GetAllBackupsWithPagination(opts)
 }
 
-func (s *BackupService) uploadToS3IfEnabled(backup *Backup, userID uuid.UUID, connectionName string) error {
-	userSettings, err := s.settingsService.GetUserSettingsInternal(userID)
-	if err != nil {
-		return fmt.Errorf("failed to get user settings: %w", err)
-	}
-
-	if !userSettings.S3Enabled {
-		return nil
-	}
-
-	ctx := context.Background()
-	s3Storage, err := s.settingsService.OpenStorage(ctx, userSettings)
-	if err != nil {
-		return fmt.Errorf("failed to create S3 storage client: %w", err)
-	}
-
-	// Use sanitized connection name as subfolder
-	sanitizedConnectionName := common.SanitizeConnectionName(connectionName)
-	objectKey, err := s3Storage.UploadFileWithPath(ctx, backup.Path, sanitizedConnectionName)
-	if err != nil {
-		return fmt.Errorf("failed to upload backup to S3: %w", err)
-	}
-
-	backup.S3ObjectKey = &objectKey
-
-	fmt.Printf("Successfully uploaded backup %s to S3: %s\n", backup.ID, objectKey)
-
-	// Purge local backup file if enabled
-	if userSettings.S3PurgeLocal {
-		if err := os.Remove(backup.Path); err != nil {
-			fmt.Printf("Warning: Failed to purge local backup file %s: %v\n", backup.Path, err)
-		} else {
-			fmt.Printf("Successfully purged local backup file: %s\n", backup.Path)
-		}
-	}
-
-	return nil
-}
-
 // ensureBackupFileAvailable checks if backup file exists locally, if not downloads from S3
 // Returns the path to use and a boolean indicating if it's a temporary file that should be cleaned up
-func (s *BackupService) ensureBackupFileAvailable(backup *Backup, userID uuid.UUID) (string, bool, error) {
-	// Check if local file exists
-	if _, err := os.Stat(backup.Path); err == nil {
-		// Local file exists, use it
-		return backup.Path, false, nil
+func (s *BackupService) ensureBackupFileAvailable(ctx context.Context, backup *Backup, userID uuid.UUID) (string, bool, error) {
+	if backup.Status != "completed" {
+		return "", false, fmt.Errorf("backup is not complete")
+	}
+	local, err := resolveArtifactPath(s.backupDir, backup.Path)
+	if err == nil {
+		return local, false, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", false, err
 	}
 
 	// Local file doesn't exist, check if we have S3 object key
@@ -454,29 +347,14 @@ func (s *BackupService) ensureBackupFileAvailable(backup *Backup, userID uuid.UU
 		return "", false, fmt.Errorf("backup file not found locally and S3 is not enabled")
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(ctx, time.Hour)
+	defer cancel()
 	s3Storage, err := s.settingsService.OpenStorage(ctx, userSettings)
 	if err != nil {
 		return "", false, fmt.Errorf("failed to create S3 storage client: %w", err)
 	}
 
-	// Create temp file path
-	tempDir := filepath.Join(os.TempDir(), "velld-s3-downloads")
-	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		return "", false, fmt.Errorf("failed to create temp directory: %w", err)
-	}
-
-	tempFilePath := filepath.Join(tempDir, filepath.Base(backup.Path))
-
-	// Download from S3
-	if err := s3Storage.DownloadFile(ctx, *backup.S3ObjectKey, tempFilePath); err != nil {
-		return "", false, fmt.Errorf("failed to download backup from S3: %w", err)
-	}
-
-	fmt.Printf("Successfully downloaded backup %s from S3 to temp location: %s\n", backup.ID, tempFilePath)
-
-	// Return temp file path and indicate it should be cleaned up
-	return tempFilePath, true, nil
+	return downloadArtifact(ctx, s3Storage, *backup.S3ObjectKey, filepath.Base(backup.Path))
 }
 
 // CleanupS3BackupsForConnection deletes all S3 backups for a specific connection
@@ -503,7 +381,8 @@ func (s *BackupService) CleanupS3BackupsForConnection(connectionID string) error
 		return fmt.Errorf("failed to get user settings: %w", err)
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	s3Storage, err := s.settingsService.OpenConfiguredStorage(ctx, userSettings)
 	if err != nil {
 		return fmt.Errorf("failed to create S3 storage client: %w", err)
@@ -554,7 +433,8 @@ func (s *BackupService) RenameS3FolderForConnection(connectionID string, oldName
 		return fmt.Errorf("failed to get user settings: %w", err)
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	s3Storage, err := s.settingsService.OpenConfiguredStorage(ctx, userSettings)
 	if err != nil {
 		return fmt.Errorf("failed to create S3 storage client: %w", err)

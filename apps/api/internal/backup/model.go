@@ -23,6 +23,10 @@ type BackupSchedule struct {
 // Backup represents a single backup record
 type Backup struct {
 	ID            uuid.UUID  `json:"id"`
+	RunID         *string    `json:"run_id"`
+	DatabaseName  *string    `json:"database_name"`
+	ErrorMessage  *string    `json:"error_message"`
+	RemoteStatus  *string    `json:"remote_status"`
 	ConnectionID  string     `json:"connection_id"`
 	ScheduleID    *string    `json:"schedule_id"`
 	Status        string     `json:"status"`
@@ -46,6 +50,9 @@ type BackupVerification struct {
 // BackupList represents a backup in list view with additional info
 type BackupList struct {
 	ID             uuid.UUID `json:"id"`
+	RunID          *string   `json:"run_id"`
+	ErrorMessage   *string   `json:"error_message"`
+	RemoteStatus   *string   `json:"remote_status"`
 	ConnectionName string    `json:"connection_name"`
 	ConnectionID   string    `json:"connection_id"`
 	DatabaseType   string    `json:"database_type"`

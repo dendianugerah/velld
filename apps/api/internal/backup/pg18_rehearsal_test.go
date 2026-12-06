@@ -69,7 +69,7 @@ func TestPG18ReportPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := s.backupRepo.pg18Report(id.String())
-	if err != nil || report.Status != VerificationFailed || report.TargetVersion != "latest" || !strings.Contains(report.Message, "restarted") {
+	if err != nil || report.Status != VerificationFailed || report.TargetVersion != "latest" || report.TargetImage != "postgres:latest" || !strings.Contains(report.Message, "restarted") {
 		t.Fatalf("interrupted report: %+v, %v", report, err)
 	}
 	if queued, err := s.backupRepo.queuePG18Report(id.String(), pending); err != nil || !queued {

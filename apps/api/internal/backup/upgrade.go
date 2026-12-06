@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -21,9 +20,9 @@ import (
 )
 
 const (
-	upgradeTimeout          = 25 * time.Minute
-	upgradeReadyTimeout     = 3 * time.Minute
-	upgradeRollbackTimeout  = 3 * time.Minute
+	upgradeTimeout           = 25 * time.Minute
+	upgradeReadyTimeout      = 3 * time.Minute
+	upgradeRollbackTimeout   = 3 * time.Minute
 	upgradeReadyPollInterval = 500 * time.Millisecond
 )
 
@@ -210,17 +209,18 @@ func (s *BackupService) upgradeConnectionWithTimeout(
 		return nil, fmt.Errorf("pre-upgrade health check failed: %w", err)
 	}
 
-	snapshot, err := s.createSingleDatabaseBackup(conn, conn.DatabaseName)
-	if err != nil || snapshot == nil || snapshot.Status != "completed" {
+	snapshots, err := s.runBackupDatabases(ctx, conn, []string{conn.DatabaseName}, nil)
+	if err != nil {
 		return nil, fmt.Errorf("pre-upgrade snapshot failed: %w", err)
 	}
+	snapshot := snapshots[0]
 
-	snapshotFile, isTemp, err := s.ensureBackupFileAvailable(snapshot, userID)
+	snapshotFile, isTemp, err := s.ensureBackupFileAvailable(ctx, snapshot, userID)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot file is unavailable: %w", err)
 	}
 	if isTemp {
-		defer os.Remove(snapshotFile)
+		defer removeTemporaryArtifact(snapshotFile)
 	}
 
 	dump, err := inspectDump(conn.Type, snapshotFile)

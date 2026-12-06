@@ -48,11 +48,13 @@ func checkPostgresVersion(clientVersion, serverVersion string) error {
 	return nil
 }
 
-func (s *BackupService) verifyPostgresVersion(conn *connection.StoredConnection, dump *exec.Cmd) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *BackupService) verifyPostgresVersion(ctx context.Context, conn *connection.StoredConnection, dump *exec.Cmd) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	clientVersion, err := exec.CommandContext(ctx, dump.Path, append([]string{"--version"}, dump.Args[1:]...)...).CombinedOutput()
+	version := exec.Command(dump.Path, "--version")
+	version.Env = clientEnvironment()
+	clientVersion, err := boundedOutput(operationCommand(ctx, version), false)
 	if err != nil {
 		return fmt.Errorf("read pg_dump version: %w: %s", err, strings.TrimSpace(string(clientVersion)))
 	}
@@ -62,9 +64,7 @@ func (s *BackupService) verifyPostgresVersion(conn *connection.StoredConnection,
 	}
 	psql := filepath.Join(psqlDir, common.GetPlatformExecutableName(restoreTools["postgresql"]))
 	probe := postgresCmd(psql, conn, "-X", "-Atq", "-c", "SHOW server_version_num")
-	cmd := exec.CommandContext(ctx, probe.Path, probe.Args[1:]...)
-	cmd.Env = probe.Env
-	serverVersion, err := cmd.CombinedOutput()
+	serverVersion, err := boundedOutput(operationCommand(ctx, probe), false)
 	if err != nil {
 		return fmt.Errorf("read PostgreSQL server version: %w: %s", err, strings.TrimSpace(string(serverVersion)))
 	}
@@ -77,7 +77,7 @@ func writePostgresBackup(cmd *exec.Cmd, path string) error {
 		return err
 	}
 	compressed := gzip.NewWriter(file)
-	var stderr bytes.Buffer
+	var stderr commandDiagnostics
 	cmd.Stdout, cmd.Stderr = compressed, &stderr
 	runErr := cmd.Run()
 	gzipErr := compressed.Close()

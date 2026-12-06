@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dendianugerah/velld/internal/common"
+	"github.com/google/uuid"
 )
 
 type BackupRepository struct {
@@ -220,12 +221,12 @@ func (r *BackupRepository) CreateBackup(backup *Backup) error {
 	_, err := r.db.Exec(`
 		INSERT INTO backups (
 			id, connection_id, schedule_id, status, path, s3_object_key, size,
-			started_time, completed_time, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			started_time, completed_time, created_at, updated_at, run_id, database_name, error_message, remote_status
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		backup.ID, backup.ConnectionID, backup.ScheduleID,
 		backup.Status, backup.Path, backup.S3ObjectKey, backup.Size,
 		backup.StartedTime, backup.CompletedTime,
-		backup.CreatedAt, backup.UpdatedAt)
+		backup.CreatedAt, backup.UpdatedAt, backup.RunID, backup.DatabaseName, backup.ErrorMessage, backup.RemoteStatus)
 	return err
 }
 
@@ -263,17 +264,22 @@ func (r *BackupRepository) backupIDsWithVerificationStatus(status string) ([]str
 	return ids, rows.Err()
 }
 
-func (r *BackupRepository) getBackupsOutsideRetention(connectionID string, cutoffTime *time.Time, count int) ([]*Backup, error) {
+func (r *BackupRepository) getBackupsOutsideRetention(connectionID string, cutoffTime *time.Time, count int, source *string, legacy bool) ([]*Backup, error) {
 	rows, err := r.db.Query(`
 		WITH ranked AS (
 			SELECT id, path, s3_object_key, julianday(created_at) AS created,
-			       ROW_NUMBER() OVER (ORDER BY julianday(created_at) DESC, created_at DESC, id DESC) AS backup_rank
+			       ROW_NUMBER() OVER (
+			         PARTITION BY CASE WHEN $5 THEN COALESCE(database_name, $4) ELSE database_name END
+			         ORDER BY julianday(created_at) DESC, created_at DESC, id DESC
+			       ) AS backup_rank
 			FROM backups
 			WHERE connection_id = $1 AND status = 'completed'
+			     AND COALESCE(remote_status, 'disabled') IN ('disabled', 'synced')
+			     AND ($4 IS NULL OR database_name = $4 OR ($5 AND database_name IS NULL))
 		)
 		SELECT id, path, s3_object_key FROM ranked
-		WHERE created < julianday($2) OR ($3 > 0 AND backup_rank > $3)`,
-		connectionID, cutoffTime, count)
+		WHERE backup_rank > 1 AND (created < julianday($2) OR ($3 > 0 AND backup_rank > $3))`,
+		connectionID, cutoffTime, count, source, legacy)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +311,10 @@ func (r *BackupRepository) DeleteBackup(id string) error {
 }
 
 func (r *BackupRepository) GetBackup(id string) (*Backup, error) {
+	return r.getBackup(id, nil)
+}
+
+func (r *BackupRepository) getBackup(id string, owner *uuid.UUID) (*Backup, error) {
 	var (
 		startedTimeStr   string
 		completedTimeStr sql.NullString
@@ -312,16 +322,23 @@ func (r *BackupRepository) GetBackup(id string) (*Backup, error) {
 		updatedAtStr     string
 	)
 	backup := &Backup{}
-	err := r.db.QueryRow(`
+	query := `
 		SELECT id, connection_id, schedule_id, status, path, s3_object_key, size,
 			   started_time, completed_time, created_at, updated_at,
-			   verification_status, verification_message, verified_at
-		FROM backups WHERE id = $1`, id).
+			   verification_status, verification_message, verified_at, run_id, database_name, error_message, remote_status
+		FROM backups WHERE id = $1`
+	args := []any{id}
+	if owner != nil {
+		query += " AND connection_id IN (SELECT id FROM connections WHERE user_id = $2)"
+		args = append(args, *owner)
+	}
+	err := r.db.QueryRow(query, args...).
 		Scan(&backup.ID, &backup.ConnectionID, &backup.ScheduleID,
 			&backup.Status, &backup.Path, &backup.S3ObjectKey, &backup.Size,
 			&startedTimeStr, &completedTimeStr,
 			&createdAtStr, &updatedAtStr,
-			&backup.VerificationStatus, &backup.VerificationMessage, &backup.VerifiedAt)
+			&backup.VerificationStatus, &backup.VerificationMessage, &backup.VerifiedAt,
+			&backup.RunID, &backup.DatabaseName, &backup.ErrorMessage, &backup.RemoteStatus)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +381,7 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 	argCount := 2
 
 	if opts.Search != "" {
-		whereClause += fmt.Sprintf(" AND (LOWER(b.path) LIKE $%[1]d OR LOWER(b.status) LIKE $%[1]d OR LOWER(c.name) LIKE $%[1]d OR LOWER(c.database_name) LIKE $%[1]d)", argCount)
+		whereClause += fmt.Sprintf(" AND (LOWER(b.path) LIKE $%[1]d OR LOWER(b.status) LIKE $%[1]d OR LOWER(c.name) LIKE $%[1]d OR LOWER(COALESCE(b.database_name, c.database_name)) LIKE $%[1]d)", argCount)
 		args = append(args, "%"+strings.ToLower(opts.Search)+"%")
 		argCount++
 	}
@@ -400,7 +417,8 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 		SELECT 
 			b.id, b.connection_id, c.type, b.schedule_id, b.status, b.path, b.s3_object_key, b.size,
 			b.started_time, b.completed_time, b.created_at, b.updated_at,
-			COALESCE(c.database_name, ''), b.verification_status, b.verification_message, b.verified_at, c.name
+			COALESCE(b.database_name, c.database_name, ''), b.verification_status, b.verification_message, b.verified_at, c.name,
+			b.run_id, b.error_message, b.remote_status
 		FROM backups b
 		INNER JOIN connections c ON b.connection_id = c.id
 		%s
@@ -432,6 +450,7 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 			&backup.DatabaseName,
 			&backup.VerificationStatus, &backup.VerificationMessage, &backup.VerifiedAt,
 			&backup.ConnectionName,
+			&backup.RunID, &backup.ErrorMessage, &backup.RemoteStatus,
 		)
 		if err != nil {
 			return nil, 0, err
@@ -448,19 +467,10 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 	return backups, total, rows.Err()
 }
 
-func (r *BackupRepository) UpdateBackupStatusAndSchedule(id string, status string, scheduleID string) error {
-	_, err := r.db.Exec(`
-		UPDATE backups 
-		SET status = $1, schedule_id = $2, updated_at = $3 
-		WHERE id = $4`,
-		status, scheduleID, time.Now().Format(time.RFC3339), id)
-	return err
-}
-
 func (r *BackupRepository) GetBackupsByConnectionID(connectionID string) ([]*Backup, error) {
 	rows, err := r.db.Query(`
 		SELECT id, connection_id, schedule_id, status, path, s3_object_key, size,
-		       started_time, completed_time, created_at, updated_at
+		       started_time, completed_time, created_at, updated_at, run_id, database_name, error_message, remote_status
 		FROM backups
 		WHERE connection_id = $1
 		ORDER BY created_at DESC`,
@@ -480,6 +490,7 @@ func (r *BackupRepository) GetBackupsByConnectionID(connectionID string) ([]*Bac
 			&backup.ID, &backup.ConnectionID, &backup.ScheduleID, &backup.Status,
 			&backup.Path, &backup.S3ObjectKey, &backup.Size,
 			&startedTimeStr, &completedTimeStr, &createdAtStr, &updatedAtStr,
+			&backup.RunID, &backup.DatabaseName, &backup.ErrorMessage, &backup.RemoteStatus,
 		)
 		if err != nil {
 			return nil, err
