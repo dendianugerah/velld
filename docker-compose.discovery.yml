@@ -1,5 +1,7 @@
 services:
   api:
+    group_add:
+      - "${VELLD_DOCKER_GID:?Set VELLD_DOCKER_GID to the group ID of the Docker socket}"
     volumes:
       - type: bind
         source: ${VELLD_DOCKER_SOCKET:-/var/run/docker.sock}

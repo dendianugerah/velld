@@ -1,4 +1,4 @@
-FROM golang:1.25-alpine AS builder
+FROM golang:1.25.14-alpine3.24@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS builder
 
 WORKDIR /app
 
@@ -11,17 +11,24 @@ COPY . .
 
 RUN CGO_ENABLED=1 GOOS=linux go build -o main cmd/api-server/main.go
 
-FROM alpine:latest
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # Install only PostgreSQL client tools
 RUN apk add --no-cache \
     sqlite-libs \
-    postgresql18-client
+    postgresql18-client && pg_dump --version
 
 WORKDIR /app
 
 COPY --from=builder /app/main .
 COPY --from=builder /app/internal/database ./internal/database
+
+RUN addgroup -g 10001 velld && adduser -D -H -u 10001 -G velld velld && \
+    mkdir -p /app/data /app/backups && mkdir -m 700 /app/data/tmp && \
+    chown -R 10001:10001 /app/data /app/backups && chmod 755 /tmp /var/tmp
+
+ENV TMPDIR=/app/data/tmp
+USER 10001:10001
 
 EXPOSE 8080
 
