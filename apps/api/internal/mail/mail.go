@@ -1,12 +1,14 @@
 package mail
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
 	"net/smtp"
 	"strconv"
+	"time"
 )
 
 type SMTPConfig struct {
@@ -24,6 +26,12 @@ type Message struct {
 }
 
 func SendEmail(config *SMTPConfig, msg *Message) error {
+	return SendEmailContext(context.Background(), config, msg)
+}
+
+func SendEmailContext(ctx context.Context, config *SMTPConfig, msg *Message) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	auth := smtp.PlainAuth("", config.Username, config.Password, config.Host)
 
@@ -35,12 +43,18 @@ func SendEmail(config *SMTPConfig, msg *Message) error {
 		"\r\n"+
 		"%s\r\n", msg.From, msg.To, msg.Subject, msg.Body)
 
-	conn, err := net.Dial("tcp", addr)
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		log.Printf("Failed to connect to SMTP server: %v", err)
 		return err
 	}
 	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	client, err := smtp.NewClient(conn, config.Host)
 	if err != nil {

@@ -2,16 +2,22 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/dendianugerah/velld/internal/mail"
 	"github.com/dendianugerah/velld/internal/settings"
 	"github.com/google/uuid"
 )
+
+var notificationSlots = make(chan struct{}, 8)
 
 const (
 	notificationBackupFailed       = "backup_failed"
@@ -67,48 +73,107 @@ func (s *BackupService) sendFailureNotification(connID, databaseName, event stri
 		"timestamp":     time.Now().Format(time.RFC3339),
 	}
 
-	// Send webhook notification if enabled
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	select {
+	case notificationSlots <- struct{}{}:
+		defer func() { <-notificationSlots }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	var webhook, email func(context.Context) error
 	if userSettings.NotifyWebhook && userSettings.WebhookURL != nil {
-		go s.sendWebhookNotification(*userSettings.WebhookURL, metadata)
+		webhook = func(ctx context.Context) error {
+			return sendWebhookNotification(ctx, webhookClient, *userSettings.WebhookURL, metadata)
+		}
 	}
-
-	// Send email notification if enabled
 	if userSettings.NotifyEmail && userSettings.Email != nil {
-		log.Printf("Attempting to send email notification to: %s", *userSettings.Email)
-		// Use separate goroutine for email to prevent blocking
-		go func(emailAddr string, userSettings *settings.UserSettings, meta map[string]interface{}) {
-			if err := s.sendEmailNotification(emailAddr, userSettings, meta); err != nil {
-				log.Printf("Failed to send email notification: %v", err)
-			}
-		}(*userSettings.Email, userSettings, metadata)
-	} else {
-		log.Printf("Email notification skipped - enabled: %v, email configured: %v",
-			userSettings.NotifyEmail, userSettings.Email != nil)
+		email = func(ctx context.Context) error {
+			return s.sendEmailNotification(ctx, *userSettings.Email, userSettings, metadata)
+		}
 	}
+	return deliverFailure(ctx, webhook, email)
+}
 
+func deliverFailure(ctx context.Context, webhook, email func(context.Context) error) error {
+	results := make(chan error, 2)
+	count := 0
+	for _, send := range []func(context.Context) error{webhook, email} {
+		if send != nil {
+			count++
+			go func() { results <- send(ctx) }()
+		}
+	}
+	var err error
+	for range count {
+		err = errors.Join(err, <-results)
+	}
+	return err
+}
+
+var webhookClient = &http.Client{
+	Timeout:       15 * time.Second,
+	CheckRedirect: checkWebhookRedirect,
+	Transport: &http.Transport{
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConns:          8,
+	},
+}
+
+func checkWebhookRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 3 {
+		return errors.New("webhook exceeded three redirect hops")
+	}
+	if err := settings.ValidateWebhookURL(req.URL.String()); err != nil {
+		return err
+	}
+	if req.Method != http.MethodPost {
+		return errors.New("webhook redirect does not preserve POST")
+	}
 	return nil
 }
 
-func (s *BackupService) sendWebhookNotification(webhookURL string, data map[string]interface{}) {
-	// Add "text" parameter for Mattermost compatibility
-	// Format: [timestamp] - [database_name]: [error]
-	databaseName, _ := data["database_name"].(string)
-	errorMsg, _ := data["error"].(string)
-	timestamp, _ := data["timestamp"].(string)
-
-	if data["event"] == notificationRestoreCheckFailed {
+func sendWebhookNotification(ctx context.Context, client *http.Client, webhookURL string, data map[string]interface{}) error {
+	if err := settings.ValidateWebhookURL(webhookURL); err != nil {
+		return err
+	}
+	payload := make(map[string]interface{}, len(data)+1)
+	for k, v := range data {
+		payload[k] = v
+	}
+	errorMsg, _ := payload["error"].(string)
+	if payload["event"] == notificationRestoreCheckFailed {
 		errorMsg = "restore check failed: " + errorMsg
 	}
-	data["text"] = fmt.Sprintf("[%s] - %s: %s", timestamp, databaseName, errorMsg)
-
-	body, _ := json.Marshal(data)
-	_, err := http.Post(webhookURL, "application/json", bytes.NewBuffer(body))
+	payload["text"] = fmt.Sprintf("[%s] - %s: %s", payload["timestamp"], payload["database_name"], errorMsg)
+	body, err := json.Marshal(payload)
 	if err != nil {
-		fmt.Printf("Error sending webhook notification: %v\n", err)
+		return err
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("could not build webhook request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
+		return fmt.Errorf("deliver webhook: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
-func (s *BackupService) sendEmailNotification(email string, userSettings *settings.UserSettings, data map[string]interface{}) error {
+func (s *BackupService) sendEmailNotification(ctx context.Context, email string, userSettings *settings.UserSettings, data map[string]interface{}) error {
 	if userSettings == nil {
 		return fmt.Errorf("settings cannot be nil")
 	}
@@ -150,9 +215,5 @@ func (s *BackupService) sendEmailNotification(email string, userSettings *settin
 			data["database_name"], data["error"])
 	}
 
-	if err := mail.SendEmail(smtpConfig, msg); err != nil {
-		fmt.Printf("Error sending email notification: %v\n", err)
-	}
-
-	return nil
+	return mail.SendEmailContext(ctx, smtpConfig, msg)
 }
