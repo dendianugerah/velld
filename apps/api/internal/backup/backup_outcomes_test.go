@@ -38,8 +38,11 @@ func TestScheduledPartialRunPrunesOnlySuccessfulSource(t *testing.T) {
 	clients := useTestClientDir(t)
 	writeTestClient(t, clients, "mysqldump", "#!/bin/sh\nexit 1\n")
 	conn := saveTestConnection(t, s, connection.StoredConnection{
-		Type: "mysql", Host: "localhost", Port: 3306, SelectedDatabases: []string{"works", "broken"},
+		Type: "mysql", Host: "localhost", Port: 3306,
 	})
+	if err := s.connStorage.UpdateSelectedDatabases(&conn, []string{"works", "broken"}); err != nil {
+		t.Fatal(err)
+	}
 	first := addPastBackup(t, s, conn, "works", 72*time.Hour)
 	oldestBad := addPastBackup(t, s, conn, "broken", 96*time.Hour)
 	secondBad := addPastBackup(t, s, conn, "broken", 72*time.Hour)

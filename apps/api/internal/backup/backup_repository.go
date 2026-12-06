@@ -269,16 +269,16 @@ func (r *BackupRepository) getBackupsOutsideRetention(connectionID string, cutof
 		WITH ranked AS (
 			SELECT id, path, s3_object_key, julianday(created_at) AS created,
 			       ROW_NUMBER() OVER (
-			         PARTITION BY CASE WHEN $5 THEN COALESCE(database_name, $4) ELSE database_name END
+			         PARTITION BY CASE WHEN ?5 THEN COALESCE(database_name, ?4) ELSE database_name END
 			         ORDER BY julianday(created_at) DESC, created_at DESC, id DESC
 			       ) AS backup_rank
 			FROM backups
-			WHERE connection_id = $1 AND status = 'completed'
+			WHERE connection_id = ?1 AND status = 'completed'
 			     AND COALESCE(remote_status, 'disabled') IN ('disabled', 'synced')
-			     AND ($4 IS NULL OR database_name = $4 OR ($5 AND database_name IS NULL))
+			     AND (?4 IS NULL OR database_name = ?4 OR (?5 AND database_name IS NULL))
 		)
 		SELECT id, path, s3_object_key FROM ranked
-		WHERE backup_rank > 1 AND (created < julianday($2) OR ($3 > 0 AND backup_rank > $3))`,
+		WHERE backup_rank > 1 AND (created < julianday(?2) OR (?3 > 0 AND backup_rank > ?3))`,
 		connectionID, cutoffTime, count, source, legacy)
 	if err != nil {
 		return nil, err

@@ -63,6 +63,7 @@ func TestSQLiteBackupRestoreAndRestoreCheckWithoutDocker(t *testing.T) {
 
 	targetConn := saveTestConnection(t, s, connection.StoredConnection{
 		Name:         "Target SQLite",
+		UserID:       conn.UserID,
 		Type:         "sqlite",
 		Host:         targetPath,
 		DatabaseName: targetPath,
