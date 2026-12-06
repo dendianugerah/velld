@@ -55,3 +55,23 @@ func TestBackupRoutesScopeOwnerBeforeArtifactAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleRoutesReportMissingSchedule(t *testing.T) {
+	s := newTestBackupService(t)
+	h := NewBackupHandler(s)
+	conn := saveTestConnection(t, s, connection.StoredConnection{Type: "sqlite"})
+	for _, tc := range []struct {
+		method, body string
+		handler      http.HandlerFunc
+	}{
+		{http.MethodPut, `{"cron_schedule":"0 0 0 1 1 *","retention_days":1}`, h.UpdateBackupSchedule},
+		{http.MethodPost, "", h.DisableBackupSchedule},
+	} {
+		req := backupRequestAs(httptest.NewRequest(tc.method, "/", strings.NewReader(tc.body)), conn.UserID)
+		rec := httptest.NewRecorder()
+		tc.handler(rec, mux.SetURLVars(req, map[string]string{"connection_id": conn.ID}))
+		if rec.Code != http.StatusNotFound || rec.Body.String() != "{\"message\":\"No active schedule found\"}\n" {
+			t.Fatalf("%s: status=%d body=%s", tc.method, rec.Code, rec.Body)
+		}
+	}
+}

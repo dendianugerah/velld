@@ -177,3 +177,28 @@ func TestBackupHistorySortsMixedTimestampFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupHistoryPaginationBounds(t *testing.T) {
+	s := newTestBackupService(t)
+	h := NewBackupHandler(s)
+	for _, tc := range []struct {
+		query       string
+		page, limit int
+	}{
+		{"", 1, 10},
+		{"?page=bogus&limit=0", 1, 10},
+		{"?page=3&limit=101", 3, 100},
+	} {
+		req := backupRequestAs(httptest.NewRequest(http.MethodGet, "/backups"+tc.query, nil), uuid.New())
+		rec := httptest.NewRecorder()
+		h.ListBackups(rec, req)
+		var body struct {
+			Data       json.RawMessage           `json:"data"`
+			Pagination struct{ Page, Limit int } `json:"pagination"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK ||
+			string(body.Data) != "[]" || body.Pagination.Page != tc.page || body.Pagination.Limit != tc.limit {
+			t.Fatalf("%q: status=%d body=%s err=%v", tc.query, rec.Code, rec.Body, err)
+		}
+	}
+}

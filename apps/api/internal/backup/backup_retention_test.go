@@ -107,6 +107,31 @@ func TestRetentionCountSchedule(t *testing.T) {
 	assertPolicy(7, 0)
 }
 
+func TestScheduleQueriesDecodeNullableTimestamps(t *testing.T) {
+	s := newTestBackupService(t)
+	conn := saveTestConnection(t, s, connection.StoredConnection{Type: "sqlite"})
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	repo := s.backupRepo
+	if err := repo.CreateBackupSchedule(&BackupSchedule{
+		ID: uuid.New(), ConnectionID: conn.ID, Enabled: true, NextRunTime: &when,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	schedule, err := repo.GetBackupSchedule(conn.ID)
+	if err != nil || schedule.NextRunTime == nil || !schedule.NextRunTime.Equal(when) || schedule.LastBackupTime != nil {
+		t.Fatalf("schedule=%+v err=%v", schedule, err)
+	}
+	schedule.NextRunTime, schedule.LastBackupTime = nil, &when
+	if err := repo.UpdateBackupSchedule(schedule); err != nil {
+		t.Fatal(err)
+	}
+	active, err := repo.GetAllActiveSchedules()
+	if err != nil || len(active) != 1 || active[0].NextRunTime != nil ||
+		active[0].LastBackupTime == nil || !active[0].LastBackupTime.Equal(when) {
+		t.Fatalf("active schedules=%+v err=%v", active, err)
+	}
+}
+
 func TestRetentionDeletesOnlyCompletedBackupsOutsidePolicy(t *testing.T) {
 	s := newTestBackupService(t)
 	conn := saveTestConnection(t, s, connection.StoredConnection{Type: "postgresql", Host: "localhost", S3CleanupOnRetention: true})

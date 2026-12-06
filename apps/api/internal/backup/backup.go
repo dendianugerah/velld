@@ -20,9 +20,23 @@ type BackupHandler struct {
 }
 
 func NewBackupHandler(bs *BackupService) *BackupHandler {
-	return &BackupHandler{
-		backupService: bs,
+	return &BackupHandler{backupService: bs}
+}
+
+func decodeBackupRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dest); err != nil {
+		response.SendError(w, http.StatusBadRequest, err.Error())
+		return false
 	}
+	return true
+}
+
+func sendBackupError(w http.ResponseWriter, err error, notFound string) {
+	if err == sql.ErrNoRows && notFound != "" {
+		response.SendError(w, http.StatusNotFound, notFound)
+		return
+	}
+	response.SendError(w, http.StatusInternalServerError, err.Error())
 }
 
 func (h *BackupHandler) authorizeConnection(w http.ResponseWriter, r *http.Request, id string) bool {
@@ -44,12 +58,7 @@ func (h *BackupHandler) authorizeConnection(w http.ResponseWriter, r *http.Reque
 
 func (h *BackupHandler) CreateBackup(w http.ResponseWriter, r *http.Request) {
 	var req BackupRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.SendError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if !h.authorizeConnection(w, r, req.ConnectionID) {
+	if !decodeBackupRequest(w, r, &req) || !h.authorizeConnection(w, r, req.ConnectionID) {
 		return
 	}
 	backup, err := h.backupService.createBackup(r.Context(), req.ConnectionID)
@@ -62,25 +71,17 @@ func (h *BackupHandler) CreateBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BackupHandler) GetBackup(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	backupID := vars["id"]
-
 	userID, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
 		response.SendError(w, http.StatusUnauthorized, "Authentication required")
 		return
 	}
-	backups, _, err := h.backupService.GetAllBackupsWithPagination(BackupListOptions{UserID: userID, BackupID: backupID, Limit: 1})
-	if err != nil {
-		if err == sql.ErrNoRows {
-			response.SendError(w, http.StatusNotFound, "Backup not found")
-			return
-		}
-		response.SendError(w, http.StatusInternalServerError, err.Error())
-		return
+	backups, _, err := h.backupService.GetAllBackupsWithPagination(BackupListOptions{UserID: userID, BackupID: mux.Vars(r)["id"], Limit: 1})
+	if err == nil && len(backups) == 0 {
+		err = sql.ErrNoRows
 	}
-	if len(backups) == 0 {
-		response.SendError(w, http.StatusNotFound, "Backup not found")
+	if err != nil {
+		sendBackupError(w, err, "Backup not found")
 		return
 	}
 
@@ -88,25 +89,25 @@ func (h *BackupHandler) GetBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BackupHandler) DeleteBackup(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	backupID := vars["id"]
-
 	userID, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
 		response.SendError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := h.backupService.deleteBackup(r.Context(), backupID, userID); err != nil {
-		if err == sql.ErrNoRows {
-			response.SendError(w, http.StatusNotFound, "Backup not found")
-			return
-		}
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+	if err := h.backupService.deleteBackup(r.Context(), mux.Vars(r)["id"], userID); err != nil {
+		sendBackupError(w, err, "Backup not found")
 		return
 	}
 
 	response.SendSuccess(w, "Backup deleted successfully", nil)
+}
+
+func positiveQueryInt(value string, fallback int) int {
+	if n, err := strconv.Atoi(value); err == nil && n > 0 {
+		return n
+	}
+	return fallback
 }
 
 func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
@@ -116,37 +117,20 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := 1
-	limit := 10
-	if pageStr := r.URL.Query().Get("page"); pageStr != "" {
-		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
-			page = p
-		}
-	}
-	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			limit = l
-		}
-	}
-
-	search := r.URL.Query().Get("search")
-	if limit > 100 {
-		limit = 100
-	}
-	offset := (page - 1) * limit
-
+	query := r.URL.Query()
+	page := positiveQueryInt(query.Get("page"), 1)
+	limit := min(positiveQueryInt(query.Get("limit"), 10), 100)
 	opts := BackupListOptions{
 		UserID:       userID,
 		Limit:        limit,
-		Offset:       offset,
-		Search:       search,
-		Status:       r.URL.Query().Get("status"),
-		DatabaseType: r.URL.Query().Get("engine"),
-		Verification: r.URL.Query().Get("verification"),
-		ConnectionID: r.URL.Query().Get("connection_id"),
+		Offset:       (page - 1) * limit,
+		Search:       query.Get("search"),
+		Status:       query.Get("status"),
+		DatabaseType: query.Get("engine"),
+		Verification: query.Get("verification"),
+		ConnectionID: query.Get("connection_id"),
 	}
-	dateRange := r.URL.Query().Get("date")
-	if dateRange != "" && dateRange != "all" {
+	if dateRange := query.Get("date"); dateRange != "" && dateRange != "all" {
 		days, ok := map[string]int{"24hours": 1, "7days": 7, "30days": 30}[dateRange]
 		if !ok {
 			response.SendError(w, http.StatusBadRequest, "Invalid date filter")
@@ -167,8 +151,7 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 
 func (h *BackupHandler) ScheduleBackup(w http.ResponseWriter, r *http.Request) {
 	var req ScheduleBackupRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.SendError(w, http.StatusBadRequest, err.Error())
+	if !decodeBackupRequest(w, r, &req) {
 		return
 	}
 
@@ -183,33 +166,16 @@ func (h *BackupHandler) ScheduleBackup(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeConnection(w, r, req.ConnectionID) {
 		return
 	}
-	err := h.backupService.ScheduleBackup(&req)
-	if err != nil {
-		if err == errInvalidRetention {
-			response.SendError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		response.SendError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	response.SendSuccess(w, "Backup scheduled successfully", nil)
+	sendScheduleResult(w, h.backupService.ScheduleBackup(&req), "Backup scheduled successfully", "")
 }
 
 func (h *BackupHandler) DisableBackupSchedule(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	connectionID := vars["connection_id"]
-
+	connectionID := mux.Vars(r)["connection_id"]
 	if !h.authorizeConnection(w, r, connectionID) {
 		return
 	}
-	err := h.backupService.DisableBackupSchedule(connectionID)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			response.SendError(w, http.StatusNotFound, "No active schedule found")
-			return
-		}
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+	if err := h.backupService.DisableBackupSchedule(connectionID); err != nil {
+		sendBackupError(w, err, "No active schedule found")
 		return
 	}
 
@@ -217,12 +183,9 @@ func (h *BackupHandler) DisableBackupSchedule(w http.ResponseWriter, r *http.Req
 }
 
 func (h *BackupHandler) UpdateBackupSchedule(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	connectionID := vars["connection_id"]
-
+	connectionID := mux.Vars(r)["connection_id"]
 	var req UpdateScheduleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.SendError(w, http.StatusBadRequest, err.Error())
+	if !decodeBackupRequest(w, r, &req) {
 		return
 	}
 
@@ -233,51 +196,39 @@ func (h *BackupHandler) UpdateBackupSchedule(w http.ResponseWriter, r *http.Requ
 	if !h.authorizeConnection(w, r, connectionID) {
 		return
 	}
-	err := h.backupService.UpdateBackupSchedule(connectionID, &req)
-	if err != nil {
-		if err == errInvalidRetention {
-			response.SendError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err == sql.ErrNoRows {
-			response.SendError(w, http.StatusNotFound, "No active schedule found")
-			return
-		}
-		response.SendError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	sendScheduleResult(w, h.backupService.UpdateBackupSchedule(connectionID, &req), "Backup schedule updated successfully", "No active schedule found")
+}
 
-	response.SendSuccess(w, "Backup schedule updated successfully", nil)
+func sendScheduleResult(w http.ResponseWriter, err error, success, notFound string) {
+	switch err {
+	case nil:
+		response.SendSuccess(w, success, nil)
+	case errInvalidRetention:
+		response.SendError(w, http.StatusBadRequest, err.Error())
+	default:
+		sendBackupError(w, err, notFound)
+	}
 }
 
 func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	backupID := vars["id"]
-
 	userID, err := common.GetUserIDFromContext(r.Context())
 	if err != nil {
 		response.SendError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	backup, err := h.backupService.backupRepo.getBackup(backupID, &userID)
+	backup, err := h.backupService.backupRepo.getBackup(mux.Vars(r)["id"], &userID)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			response.SendError(w, http.StatusNotFound, "Backup not found")
-			return
-		}
-		response.SendError(w, http.StatusInternalServerError, err.Error())
+		sendBackupError(w, err, "Backup not found")
 		return
 	}
 
-	// Ensure backup file is available (local or download from S3)
 	filePath, isTemp, err := h.backupService.ensureBackupFileAvailable(r.Context(), backup, userID)
 	if err != nil {
 		response.SendError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	// Clean up temp file after download if needed
 	if isTemp {
 		defer removeTemporaryArtifact(filePath)
 	}
@@ -293,10 +244,8 @@ func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", "attachment; filename="+filename)
 	w.Header().Set("Content-Type", "application/octet-stream")
 
-	_, err = io.Copy(w, file)
-	if err != nil {
+	if _, err := io.Copy(w, file); err != nil {
 		response.SendError(w, http.StatusInternalServerError, "Failed to send file")
-		return
 	}
 }
 

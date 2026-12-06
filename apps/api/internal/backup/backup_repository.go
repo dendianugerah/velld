@@ -15,24 +15,17 @@ type BackupRepository struct {
 }
 
 func NewBackupRepository(db *sql.DB) *BackupRepository {
-	return &BackupRepository{
-		db: db,
+	return &BackupRepository{db: db}
+}
+
+func nullableRFC3339(t *time.Time) any {
+	if t == nil {
+		return nil
 	}
+	return t.Format(time.RFC3339)
 }
 
 func (r *BackupRepository) CreateBackupSchedule(schedule *BackupSchedule) error {
-	var nextRunStr *string
-	if schedule.NextRunTime != nil {
-		str := schedule.NextRunTime.Format(time.RFC3339)
-		nextRunStr = &str
-	}
-
-	var lastBackupStr *string
-	if schedule.LastBackupTime != nil {
-		str := schedule.LastBackupTime.Format(time.RFC3339)
-		lastBackupStr = &str
-	}
-
 	now := time.Now().Format(time.RFC3339)
 	_, err := r.db.Exec(`
 		INSERT INTO backup_schedules (
@@ -41,44 +34,17 @@ func (r *BackupRepository) CreateBackupSchedule(schedule *BackupSchedule) error 
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		schedule.ID, schedule.ConnectionID, schedule.Enabled,
 		schedule.CronSchedule, schedule.RetentionDays, schedule.RetentionCount,
-		nextRunStr, lastBackupStr, now, now)
+		nullableRFC3339(schedule.NextRunTime), nullableRFC3339(schedule.LastBackupTime), now, now)
 	return err
 }
 
 func (r *BackupRepository) UpdateBackupSchedule(schedule *BackupSchedule) error {
-	var nextRunStr *string
-	if schedule.NextRunTime != nil {
-		str := schedule.NextRunTime.Format(time.RFC3339)
-		nextRunStr = &str
-	}
-
-	var lastBackupStr *string
-	if schedule.LastBackupTime != nil {
-		str := schedule.LastBackupTime.Format(time.RFC3339)
-		lastBackupStr = &str
-	}
-
-	query := `
-		UPDATE backup_schedules 
-		SET enabled = $1, 
-		    cron_schedule = $2, 
-		    retention_days = $3, 
-		    retention_count = $4,
-		    next_run_time = $5,
-		    last_backup_time = $6,
-		    updated_at = $7
-		WHERE id = $8
-	`
-
-	_, err := r.db.Exec(query,
-		schedule.Enabled,
-		schedule.CronSchedule,
-		schedule.RetentionDays,
-		schedule.RetentionCount,
-		nextRunStr,
-		lastBackupStr,
-		time.Now(),
-		schedule.ID)
+	_, err := r.db.Exec(`
+		UPDATE backup_schedules SET enabled = $1, cron_schedule = $2, retention_days = $3,
+			retention_count = $4, next_run_time = $5, last_backup_time = $6, updated_at = $7
+		WHERE id = $8`,
+		schedule.Enabled, schedule.CronSchedule, schedule.RetentionDays, schedule.RetentionCount,
+		nullableRFC3339(schedule.NextRunTime), nullableRFC3339(schedule.LastBackupTime), time.Now(), schedule.ID)
 	if err != nil {
 		return fmt.Errorf("failed to update backup schedule: %v", err)
 	}
@@ -93,129 +59,87 @@ func (r *BackupRepository) recordScheduleRun(id string, nextRun, lastRun time.Ti
 	return err
 }
 
+type rowScanner interface{ Scan(...any) error }
+
+const scheduleSelect = `
+	SELECT id, connection_id, enabled, cron_schedule, COALESCE(retention_days, 0), retention_count,
+	       next_run_time, last_backup_time, created_at, updated_at
+	FROM backup_schedules`
+
 func (r *BackupRepository) GetBackupSchedule(connectionID string) (*BackupSchedule, error) {
-	var (
-		nextRunStr    sql.NullString
-		lastBackupStr sql.NullString
-		createdAtStr  string
-		updatedAtStr  string
-	)
-	schedule := &BackupSchedule{}
-	err := r.db.QueryRow(`
-		SELECT id, connection_id, enabled, cron_schedule, COALESCE(retention_days, 0), retention_count,
-		       next_run_time, last_backup_time, created_at, updated_at 
-		FROM backup_schedules 
-		WHERE connection_id = $1
-		ORDER BY created_at DESC LIMIT 1`,
-		connectionID).Scan(
-		&schedule.ID, &schedule.ConnectionID, &schedule.Enabled,
-		&schedule.CronSchedule, &schedule.RetentionDays, &schedule.RetentionCount,
-		&nextRunStr, &lastBackupStr, &createdAtStr, &updatedAtStr)
-	if err != nil {
-		return nil, err
-	}
-
-	// Parse next_run_time if not null
-	if nextRunStr.Valid {
-		nextRun, err := common.ParseTime(nextRunStr.String)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing next_run_time: %v", err)
-		}
-		schedule.NextRunTime = &nextRun
-	}
-
-	// Parse last_backup_time if not null
-	if lastBackupStr.Valid {
-		lastBackup, err := common.ParseTime(lastBackupStr.String)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing last_backup_time: %v", err)
-		}
-		schedule.LastBackupTime = &lastBackup
-	}
-
-	// Parse created_at and updated_at
-	createdAt, err := common.ParseTime(createdAtStr)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing created_at: %v", err)
-	}
-	schedule.CreatedAt = createdAt
-
-	updatedAt, err := common.ParseTime(updatedAtStr)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing updated_at: %v", err)
-	}
-	schedule.UpdatedAt = updatedAt
-
-	return schedule, nil
+	return scanSchedule(r.db.QueryRow(scheduleSelect+`
+		WHERE connection_id = $1 ORDER BY created_at DESC LIMIT 1`, connectionID))
 }
 
 func (r *BackupRepository) GetAllActiveSchedules() ([]*BackupSchedule, error) {
-	rows, err := r.db.Query(`
-		SELECT id, connection_id, enabled, cron_schedule, COALESCE(retention_days, 0), retention_count,
-		       next_run_time, last_backup_time, created_at, updated_at 
-		FROM backup_schedules 
-		WHERE enabled = true
-		ORDER BY created_at DESC`)
+	rows, err := r.db.Query(scheduleSelect + ` WHERE enabled = true ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return collectRows(rows, scanSchedule)
+}
 
-	var schedules []*BackupSchedule
+func collectRows[T any](rows *sql.Rows, scan func(rowScanner) (T, error)) ([]T, error) {
+	defer rows.Close()
+	var items []T
 	for rows.Next() {
-		var (
-			nextRunStr    sql.NullString
-			lastBackupStr sql.NullString
-			createdAtStr  string
-			updatedAtStr  string
-		)
-		schedule := &BackupSchedule{}
-		err := rows.Scan(
-			&schedule.ID, &schedule.ConnectionID, &schedule.Enabled,
-			&schedule.CronSchedule, &schedule.RetentionDays, &schedule.RetentionCount,
-			&nextRunStr, &lastBackupStr, &createdAtStr, &updatedAtStr)
+		item, err := scan(rows)
 		if err != nil {
 			return nil, err
 		}
-
-		// Parse next_run_time if not null
-		if nextRunStr.Valid {
-			nextRun, err := common.ParseTime(nextRunStr.String)
-			if err != nil {
-				return nil, fmt.Errorf("error parsing next_run_time: %v", err)
-			}
-			schedule.NextRunTime = &nextRun
-		}
-
-		// Parse last_backup_time if not null
-		if lastBackupStr.Valid {
-			lastBackup, err := common.ParseTime(lastBackupStr.String)
-			if err != nil {
-				return nil, fmt.Errorf("error parsing last_backup_time: %v", err)
-			}
-			schedule.LastBackupTime = &lastBackup
-		}
-
-		// Parse created_at and updated_at
-		createdAt, err := common.ParseTime(createdAtStr)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing created_at: %v", err)
-		}
-		schedule.CreatedAt = createdAt
-
-		updatedAt, err := common.ParseTime(updatedAtStr)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing updated_at: %v", err)
-		}
-		schedule.UpdatedAt = updatedAt
-
-		schedules = append(schedules, schedule)
+		items = append(items, item)
 	}
-
-	return schedules, rows.Err()
+	return items, rows.Err()
 }
 
-// Backup Methods
+func scanSchedule(row rowScanner) (*BackupSchedule, error) {
+	schedule := &BackupSchedule{}
+	var next, last sql.NullString
+	var created, updated string
+	if err := row.Scan(&schedule.ID, &schedule.ConnectionID, &schedule.Enabled,
+		&schedule.CronSchedule, &schedule.RetentionDays, &schedule.RetentionCount,
+		&next, &last, &created, &updated); err != nil {
+		return nil, err
+	}
+	if err := parseTimestamps(true,
+		nullableTimestamp("next_run_time", next, &schedule.NextRunTime),
+		nullableTimestamp("last_backup_time", last, &schedule.LastBackupTime),
+		timestampField{"created_at", created, &schedule.CreatedAt},
+		timestampField{"updated_at", updated, &schedule.UpdatedAt},
+	); err != nil {
+		return nil, err
+	}
+	return schedule, nil
+}
+
+type timestampField struct {
+	column, value string
+	dest          *time.Time
+}
+
+func nullableTimestamp(column string, value sql.NullString, dest **time.Time) timestampField {
+	if value.Valid {
+		*dest = new(time.Time)
+	}
+	return timestampField{column, value.String, *dest}
+}
+
+func parseTimestamps(annotate bool, fields ...timestampField) error {
+	for _, field := range fields {
+		if field.dest == nil {
+			continue
+		}
+		value, err := common.ParseTime(field.value)
+		if err != nil {
+			if annotate {
+				return fmt.Errorf("error parsing %s: %v", field.column, err)
+			}
+			return err
+		}
+		*field.dest = value
+	}
+	return nil
+}
 
 func (r *BackupRepository) CreateBackup(backup *Backup) error {
 	_, err := r.db.Exec(`
@@ -227,12 +151,6 @@ func (r *BackupRepository) CreateBackup(backup *Backup) error {
 		backup.Status, backup.Path, backup.S3ObjectKey, backup.Size,
 		backup.StartedTime, backup.CompletedTime,
 		backup.CreatedAt, backup.UpdatedAt, backup.RunID, backup.DatabaseName, backup.ErrorMessage, backup.RemoteStatus)
-	return err
-}
-
-func (r *BackupRepository) UpdateBackupStatus(id string, status string) error {
-	_, err := r.db.Exec("UPDATE backups SET status = $1, updated_at = $2 WHERE id = $3",
-		status, time.Now().Format(time.RFC3339), id)
 	return err
 }
 
@@ -252,16 +170,11 @@ func (r *BackupRepository) backupIDsWithVerificationStatus(status string) ([]str
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
+	return collectRows(rows, func(row rowScanner) (string, error) {
 		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+		err := row.Scan(&id)
+		return id, err
+	})
 }
 
 func (r *BackupRepository) getBackupsOutsideRetention(connectionID string, cutoffTime *time.Time, count int, source *string, legacy bool) ([]*Backup, error) {
@@ -283,18 +196,11 @@ func (r *BackupRepository) getBackupsOutsideRetention(connectionID string, cutof
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var backups []*Backup
-	for rows.Next() {
+	return collectRows(rows, func(row rowScanner) (*Backup, error) {
 		backup := &Backup{}
-		err := rows.Scan(&backup.ID, &backup.Path, &backup.S3ObjectKey)
-		if err != nil {
-			return nil, err
-		}
-		backups = append(backups, backup)
-	}
-	return backups, rows.Err()
+		err := row.Scan(&backup.ID, &backup.Path, &backup.S3ObjectKey)
+		return backup, err
+	})
 }
 
 func (r *BackupRepository) backupArtifactsAreShared(backup *Backup) (local, remote bool, err error) {
@@ -314,76 +220,55 @@ func (r *BackupRepository) GetBackup(id string) (*Backup, error) {
 	return r.getBackup(id, nil)
 }
 
+const (
+	backupColumns = `id, connection_id, schedule_id, status, path, s3_object_key, size,
+		started_time, completed_time, created_at, updated_at`
+	backupOutcomeColumns = `run_id, database_name, error_message, remote_status`
+)
+
 func (r *BackupRepository) getBackup(id string, owner *uuid.UUID) (*Backup, error) {
-	var (
-		startedTimeStr   string
-		completedTimeStr sql.NullString
-		createdAtStr     string
-		updatedAtStr     string
-	)
-	backup := &Backup{}
-	query := `
-		SELECT id, connection_id, schedule_id, status, path, s3_object_key, size,
-			   started_time, completed_time, created_at, updated_at,
-			   verification_status, verification_message, verified_at, run_id, database_name, error_message, remote_status
-		FROM backups WHERE id = $1`
+	query := "SELECT " + backupColumns + ", verification_status, verification_message, verified_at, " +
+		backupOutcomeColumns + " FROM backups WHERE id = $1"
 	args := []any{id}
 	if owner != nil {
 		query += " AND connection_id IN (SELECT id FROM connections WHERE user_id = $2)"
 		args = append(args, *owner)
 	}
-	err := r.db.QueryRow(query, args...).
-		Scan(&backup.ID, &backup.ConnectionID, &backup.ScheduleID,
-			&backup.Status, &backup.Path, &backup.S3ObjectKey, &backup.Size,
-			&startedTimeStr, &completedTimeStr,
-			&createdAtStr, &updatedAtStr,
-			&backup.VerificationStatus, &backup.VerificationMessage, &backup.VerifiedAt,
-			&backup.RunID, &backup.DatabaseName, &backup.ErrorMessage, &backup.RemoteStatus)
-	if err != nil {
+	return scanBackup(r.db.QueryRow(query, args...), true)
+}
+
+func scanBackup(row rowScanner, detail bool) (*Backup, error) {
+	backup := &Backup{}
+	var started, created, updated string
+	var completed sql.NullString
+	fields := []any{
+		&backup.ID, &backup.ConnectionID, &backup.ScheduleID, &backup.Status, &backup.Path, &backup.S3ObjectKey, &backup.Size,
+		&started, &completed, &created, &updated,
+	}
+	if detail {
+		fields = append(fields, &backup.VerificationStatus, &backup.VerificationMessage, &backup.VerifiedAt)
+	}
+	if err := row.Scan(append(fields, &backup.RunID, &backup.DatabaseName, &backup.ErrorMessage, &backup.RemoteStatus)...); err != nil {
 		return nil, err
 	}
-
-	// Parse started_time
-	startedTime, err := common.ParseTime(startedTimeStr)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing started_time: %v", err)
+	if err := parseTimestamps(detail,
+		timestampField{"started_time", started, &backup.StartedTime},
+		nullableTimestamp("completed_time", completed, &backup.CompletedTime),
+		timestampField{"created_at", created, &backup.CreatedAt},
+		timestampField{"updated_at", updated, &backup.UpdatedAt},
+	); err != nil {
+		return nil, err
 	}
-	backup.StartedTime = startedTime
-
-	// Parse completed_time if not null
-	if completedTimeStr.Valid {
-		completedTime, err := common.ParseTime(completedTimeStr.String)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing completed_time: %v", err)
-		}
-		backup.CompletedTime = &completedTime
-	}
-
-	// Parse created_at and updated_at
-	createdAt, err := common.ParseTime(createdAtStr)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing created_at: %v", err)
-	}
-	backup.CreatedAt = createdAt
-
-	updatedAt, err := common.ParseTime(updatedAtStr)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing updated_at: %v", err)
-	}
-	backup.UpdatedAt = updatedAt
-
 	return backup, nil
 }
 
 func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) ([]*BackupList, int, error) {
-	whereClause := "WHERE c.user_id = $1"
-	args := []interface{}{opts.UserID}
-	argCount := 2
+	from := " FROM backups b INNER JOIN connections c ON b.connection_id = c.id WHERE c.user_id = $1"
+	args := []any{opts.UserID}
 
 	if opts.Search != "" {
-		whereClause += fmt.Sprintf(" AND (LOWER(b.path) LIKE $%[1]d OR LOWER(b.status) LIKE $%[1]d OR LOWER(c.name) LIKE $%[1]d OR LOWER(COALESCE(b.database_name, c.database_name)) LIKE $%[1]d)", argCount)
+		from += fmt.Sprintf(" AND (LOWER(b.path) LIKE $%[1]d OR LOWER(b.status) LIKE $%[1]d OR LOWER(c.name) LIKE $%[1]d OR LOWER(COALESCE(b.database_name, c.database_name)) LIKE $%[1]d)", len(args)+1)
 		args = append(args, "%"+strings.ToLower(opts.Search)+"%")
-		argCount++
 	}
 	for _, filter := range []struct{ column, value string }{
 		{"b.status", opts.Status}, {"c.type", opts.DatabaseType},
@@ -391,40 +276,27 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 		{"b.connection_id", opts.ConnectionID},
 	} {
 		if filter.value != "" {
-			whereClause += fmt.Sprintf(" AND %s = $%d", filter.column, argCount)
+			from += fmt.Sprintf(" AND %s = $%d", filter.column, len(args)+1)
 			args = append(args, filter.value)
-			argCount++
 		}
 	}
 	if opts.DateFrom != nil {
-		whereClause += fmt.Sprintf(" AND datetime(b.created_at) >= datetime($%d)", argCount)
+		from += fmt.Sprintf(" AND datetime(b.created_at) >= datetime($%d)", len(args)+1)
 		args = append(args, opts.DateFrom.UTC().Format(time.RFC3339))
-		argCount++
 	}
 
-	countQuery := fmt.Sprintf(`
-		SELECT COUNT(*) 
-		FROM backups b
-		INNER JOIN connections c ON b.connection_id = c.id
-		%s`, whereClause)
-
 	var total int
-	if err := r.db.QueryRow(countQuery, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow("SELECT COUNT(*)"+from, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	query := fmt.Sprintf(`
-		SELECT 
+	query := `
+		SELECT
 			b.id, b.connection_id, c.type, b.schedule_id, b.status, b.path, b.s3_object_key, b.size,
 			b.started_time, b.completed_time, b.created_at, b.updated_at,
 			COALESCE(b.database_name, c.database_name, ''), b.verification_status, b.verification_message, b.verified_at, c.name,
-			b.run_id, b.error_message, b.remote_status
-		FROM backups b
-		INNER JOIN connections c ON b.connection_id = c.id
-		%s
-		ORDER BY julianday(b.created_at) DESC, b.id DESC
-		LIMIT $%d OFFSET $%d
-	`, whereClause, argCount, argCount+1)
+			b.run_id, b.error_message, b.remote_status` + from +
+		fmt.Sprintf(" ORDER BY julianday(b.created_at) DESC, b.id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 
 	args = append(args, opts.Limit, opts.Offset)
 	rows, err := r.db.Query(query, args...)
@@ -435,18 +307,12 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 
 	backups := make([]*BackupList, 0)
 	for rows.Next() {
-		var (
-			startedTimeStr   sql.NullString
-			completedTimeStr sql.NullString
-			createdAtStr     string
-			updatedAtStr     string
-		)
+		var started, completed sql.NullString
 		backup := &BackupList{}
 		err := rows.Scan(
 			&backup.ID, &backup.ConnectionID, &backup.DatabaseType,
 			&backup.ScheduleID, &backup.Status, &backup.Path, &backup.S3ObjectKey, &backup.Size,
-			&startedTimeStr, &completedTimeStr,
-			&createdAtStr, &updatedAtStr,
+			&started, &completed, &backup.CreatedAt, &backup.UpdatedAt,
 			&backup.DatabaseName,
 			&backup.VerificationStatus, &backup.VerificationMessage, &backup.VerifiedAt,
 			&backup.ConnectionName,
@@ -456,10 +322,7 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 			return nil, 0, err
 		}
 
-		backup.StartedTime = startedTimeStr.String
-		backup.CompletedTime = completedTimeStr.String
-		backup.CreatedAt = createdAtStr
-		backup.UpdatedAt = updatedAtStr
+		backup.StartedTime, backup.CompletedTime = started.String, completed.String
 
 		backups = append(backups, backup)
 	}
@@ -468,61 +331,12 @@ func (r *BackupRepository) GetAllBackupsWithPagination(opts BackupListOptions) (
 }
 
 func (r *BackupRepository) GetBackupsByConnectionID(connectionID string) ([]*Backup, error) {
-	rows, err := r.db.Query(`
-		SELECT id, connection_id, schedule_id, status, path, s3_object_key, size,
-		       started_time, completed_time, created_at, updated_at, run_id, database_name, error_message, remote_status
-		FROM backups
-		WHERE connection_id = $1
-		ORDER BY created_at DESC`,
+	rows, err := r.db.Query("SELECT "+backupColumns+", "+backupOutcomeColumns+" FROM backups WHERE connection_id = $1 ORDER BY created_at DESC",
 		connectionID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var backups []*Backup
-	for rows.Next() {
-		backup := &Backup{}
-		var startedTimeStr, createdAtStr, updatedAtStr string
-		var completedTimeStr sql.NullString
-
-		err := rows.Scan(
-			&backup.ID, &backup.ConnectionID, &backup.ScheduleID, &backup.Status,
-			&backup.Path, &backup.S3ObjectKey, &backup.Size,
-			&startedTimeStr, &completedTimeStr, &createdAtStr, &updatedAtStr,
-			&backup.RunID, &backup.DatabaseName, &backup.ErrorMessage, &backup.RemoteStatus,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		backup.StartedTime, err = common.ParseTime(startedTimeStr)
-		if err != nil {
-			return nil, err
-		}
-
-		if completedTimeStr.Valid {
-			completedTime, err := common.ParseTime(completedTimeStr.String)
-			if err != nil {
-				return nil, err
-			}
-			backup.CompletedTime = &completedTime
-		}
-
-		backup.CreatedAt, err = common.ParseTime(createdAtStr)
-		if err != nil {
-			return nil, err
-		}
-
-		backup.UpdatedAt, err = common.ParseTime(updatedAtStr)
-		if err != nil {
-			return nil, err
-		}
-
-		backups = append(backups, backup)
-	}
-
-	return backups, rows.Err()
+	return collectRows(rows, func(row rowScanner) (*Backup, error) { return scanBackup(row, false) })
 }
 
 func (r *BackupRepository) UpdateBackupS3ObjectKey(backupID string, s3ObjectKey string) error {
