@@ -6,12 +6,11 @@ export interface Backup {
   connection_name?: string;
   database_type: string;
   database_name: string;
-  schedule_id?: string;
+  schedule_id?: string | null;
   size: number;
   status: string;
   path: string;
-  s3_object_key?: string;
-  scheduled_time: string;
+  s3_object_key?: string | null;
   started_time: string;
   completed_time: string;
   created_at: string;
@@ -23,4 +22,4 @@ export interface Backup {
 
 export type BackupList = Backup;
 
-export type BackupListResponse = Base<BackupList[]>;
+export type BackupListResponse = Base<BackupList[]> & { invalidRows: number };

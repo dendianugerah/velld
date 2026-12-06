@@ -37,14 +37,7 @@ export function PointInTimeRecoveryDialog({
   const request = useRef<AbortController | null>(null);
 
   function showError(err: unknown) {
-    let message = "Point-in-time recovery failed.";
-    if (err instanceof Error) {
-      try {
-        message =
-          (JSON.parse(err.message) as { message?: string }).message || message;
-      } catch {}
-    }
-    setError(message);
+    setError(err instanceof Error && err.message ? err.message : "Point-in-time recovery failed.");
   }
 
   useEffect(() => {

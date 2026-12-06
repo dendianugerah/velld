@@ -193,6 +193,7 @@ export function useBackup(options?: GetBackupsParams, enabled = true) {
     deleteBackupById,
     isDeleting,
     backups: data?.data,
+    invalidRows: data?.invalidRows ?? 0,
     pagination: data?.pagination,
     isLoading,
     error,

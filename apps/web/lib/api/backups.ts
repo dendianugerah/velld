@@ -1,5 +1,27 @@
 import { BackupList, BackupListResponse } from '@/types/backup';
-import { apiRequest } from '../api-client';
+import { isValid, parseISO } from 'date-fns';
+import { apiRequest, isRecord } from '../api-client';
+
+function isBackupRow(value: unknown): value is BackupList {
+  return isRecord(value) &&
+    typeof value.id === 'string' && value.id.trim() !== '' &&
+    ['connection_id', 'database_type', 'database_name', 'status', 'path', 'started_time', 'completed_time', 'updated_at']
+      .every(key => typeof value[key] === 'string') &&
+    (value.connection_name === undefined || typeof value.connection_name === 'string') &&
+    ['schedule_id', 's3_object_key', 'verification_message', 'verified_at']
+      .every(key => value[key] == null || typeof value[key] === 'string') &&
+    (value.verification_status == null || ['pending', 'passed', 'failed', 'skipped'].some(status => status === value.verification_status)) &&
+    typeof value.size === 'number' && Number.isFinite(value.size) && value.size >= 0 &&
+    typeof value.created_at === 'string' && isValid(parseISO(value.created_at));
+}
+
+function isPagination(value: unknown): value is NonNullable<BackupListResponse['pagination']> {
+  return isRecord(value) && Object.entries({ total: 0, page: 1, limit: 1, total_pages: 0 })
+    .every(([key, minimum]) => {
+      const number = value[key];
+      return typeof number === 'number' && Number.isSafeInteger(number) && number >= minimum;
+    });
+}
 
 export interface GetBackupsParams {
   page?: number;
@@ -34,13 +56,22 @@ export async function getBackups(params?: GetBackupsParams): Promise<BackupListR
   }
   const url = `/api/backups${query.size ? `?${query}` : ""}`;
 
-  return apiRequest<BackupListResponse>(url, {
+  const response = await apiRequest<unknown>(url, {
     method: 'GET',
   });
+  if (!isRecord(response) || !Array.isArray(response.data) ||
+      typeof response.message !== 'string' || !isPagination(response.pagination)) {
+    throw new Error('The API returned an invalid backup list.');
+  }
+  const data = response.data.filter(isBackupRow);
+  return { data, message: response.message, pagination: response.pagination, invalidRows: response.data.length - data.length };
 }
 
 export async function getBackup(id: string): Promise<BackupList> {
-  const result = await apiRequest<{ data: BackupList }>(`/api/backups/${encodeURIComponent(id)}`);
+  const result = await apiRequest<unknown>(`/api/backups/${encodeURIComponent(id)}`);
+  if (!isRecord(result) || !isBackupRow(result.data) || result.data.id !== id) {
+    throw new Error('The API returned invalid backup details.');
+  }
   return result.data;
 }
 

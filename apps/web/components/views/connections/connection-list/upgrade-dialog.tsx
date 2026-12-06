@@ -27,17 +27,8 @@ const placeholderByType: Record<string, string> = {
   mongodb: "mongo:7.0",
 };
 
-function parseApiError(err: unknown, fallback: string) {
-  if (err instanceof Error) {
-    try {
-      return (
-        (JSON.parse(err.message) as { message?: string }).message || fallback
-      );
-    } catch {
-      return err.message || fallback;
-    }
-  }
-  return fallback;
+function errorMessage(err: unknown, fallback: string) {
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 export function UpgradeDialog({
@@ -64,7 +55,7 @@ export function UpgradeDialog({
       .catch((err) => {
         if (!controller.signal.aborted)
           setError(
-            parseApiError(err, "Couldn’t inspect the Docker container."),
+            errorMessage(err, "Couldn’t inspect the Docker container."),
           );
       })
       .finally(() => {
@@ -95,7 +86,7 @@ export function UpgradeDialog({
     } catch (err) {
       if (!controller.signal.aborted)
         setError(
-          parseApiError(err, "Couldn’t upgrade the database container."),
+          errorMessage(err, "Couldn’t upgrade the database container."),
         );
     } finally {
       if (!controller.signal.aborted) setPending(false);

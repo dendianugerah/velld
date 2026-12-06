@@ -52,7 +52,5 @@ export function parseConnectionUrl(value: string): Partial<ConnectionForm> {
 }
 
 export function connectionError(error: unknown): string {
-  if (!(error instanceof Error)) return "Something went wrong. Please try again.";
-  try { return (JSON.parse(error.message) as { message?: string }).message || "Check the connection details and try again."; }
-  catch { return error.message; }
+  return error instanceof Error && error.message ? error.message : "Something went wrong. Please try again.";
 }

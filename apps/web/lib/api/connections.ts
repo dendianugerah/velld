@@ -1,5 +1,6 @@
 import { Connection, ConnectionForm } from "@/types/connection";
-import { apiRequest } from "@/lib/api-client";
+import { ApiError, apiRequest, isRecord } from "@/lib/api-client";
+import { typeLabels } from "@/types/base";
 
 export interface DockerDatabase {
   id: string;
@@ -35,7 +36,29 @@ export async function getConnections(): Promise<Connection[]> {
 }
 
 export async function getConnection(id: string): Promise<Connection> {
-  return apiRequest<Connection>(`/api/connections/${id}`);
+  let value: unknown;
+  try {
+    value = await apiRequest<unknown>(`/api/connections/${encodeURIComponent(id)}`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 500 &&
+        error.message === "sql: no rows in result set") {
+      throw new ApiError(404, "Connection not found.");
+    }
+    throw error;
+  }
+  if (!isRecord(value) || value.id !== id ||
+      typeof value.type !== "string" || !Object.hasOwn(typeLabels, value.type) ||
+      !["name", "host", "username", "password", "database_name", "status"].every(key => typeof value[key] === "string") ||
+      !["port", "database_size"].every(key => typeof value[key] === "number" && Number.isFinite(value[key])) ||
+      !["ssl", "ssh_enabled", "s3_cleanup_on_retention"].every(key => typeof value[key] === "boolean") ||
+      !["d1_account_id", "d1_database_id", "mongo_auth_source", "ssh_host", "ssh_username", "ssh_password", "ssh_private_key"].every(key => value[key] === undefined || typeof value[key] === "string") ||
+      (value.ssh_port !== undefined && typeof value.ssh_port !== "number") ||
+      (value.selected_databases != null &&
+        (!Array.isArray(value.selected_databases) || !value.selected_databases.every(name => typeof name === "string")))) {
+    throw new Error("The API returned invalid connection details.");
+  }
+  const connection = value as unknown as Connection;
+  return { ...connection, database: connection.database_name, selected_databases: connection.selected_databases ?? undefined };
 }
 
 type ConnectionInput = ConnectionForm | { name: string; type: Connection['type']; connection_url: string };

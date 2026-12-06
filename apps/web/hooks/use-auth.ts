@@ -16,12 +16,5 @@ export function useLogin() {
       });
       router.push("/");
     },
-    onError: () => {
-      toast({
-        title: "Error",
-        description: "Failed to login",
-        variant: "destructive",
-      });
-    },
   });
 }

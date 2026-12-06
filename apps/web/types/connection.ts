@@ -24,7 +24,7 @@ export interface Connection {
   ssh_private_key?: string;
   status: StatusColor;
   last_backup_time?: string;
-  backup_enabled: boolean;
+  backup_enabled?: boolean;
   cron_schedule?: string;
   retention_days?: number;
   retention_count?: number | null;

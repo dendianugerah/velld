@@ -25,7 +25,7 @@ export function HistoryList() {
   const verification = query.get("verification") || "all";
   const connectionId = query.get("connection_id") || "";
   const page = Math.max(1, Number(query.get("page")) || 1);
-  const { backups, pagination, isLoading, error, refetch, isFetching, isPlaceholderData, downloadBackupFile, isDownloading } = useBackup({page, search, date, status, engine, verification, connection_id: connectionId});
+  const { backups, invalidRows, pagination, isLoading, error, refetch, isFetching, isPlaceholderData, downloadBackupFile, isDownloading } = useBackup({page, search, date, status, engine, verification, connection_id: connectionId});
   const { connections } = useConnections();
   const connection = connections?.find(item => item.id === connectionId);
   const active = !!(search || date !== "all" || status !== "all" || engine !== "all" || verification !== "all" || connectionId);
@@ -57,11 +57,16 @@ export function HistoryList() {
         <span>Database</span><span>Backup status</span><span>Restore check</span><span>Size / storage</span>
       </div>
       <div aria-busy={isFetching} className={isPlaceholderData ? "opacity-50" : ""}>
+        {!error && invalidRows > 0 && (
+          <p className="border-b px-4 py-4 text-sm text-muted-foreground">
+            {invalidRows === 1 ? "One backup couldn’t be displayed." : `${invalidRows} backups couldn’t be displayed.`}
+          </p>
+        )}
         {isLoading ? <div className="space-y-5 p-5"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div> : error ? <div role="alert" className="space-y-3 p-6"><p className="text-sm">Couldn’t load backup history.</p><Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button></div> : backups?.length ? backups.map(backup => {
           const created = parseISO(backup.created_at);
           const filename = backup.path.split(/[\\/]/).pop() || "Backup file";
           const connectionName = backup.database_type === "sqlite" && backup.connection_name === backup.database_name ? "SQLite" : backup.connection_name;
-          const href = `/history/${backup.id}?${new URLSearchParams({from: query.toString()})}`;
+          const href = `/history/${encodeURIComponent(backup.id)}?${new URLSearchParams({from: query.toString()})}`;
           return <div key={backup.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3 border-b px-4 py-4 last:border-b-0 xl:grid-cols-[minmax(0,1fr)_94px_130px_150px] xl:items-center">
             <div className="min-w-0"><Link href={href} className="group inline-flex max-w-full items-center gap-1.5 rounded-sm text-sm font-semibold hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="truncate">{backupDatabaseName(backup) || backup.connection_name || "Database backup"}</span><ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" /></Link>
               <p className="mt-1 break-words text-xs text-muted-foreground">{connectionName || backup.database_type} · <time dateTime={backup.created_at} title={format(created, "PPpp")}>{formatDistanceToNow(created, {addSuffix: true})}</time></p>
@@ -73,7 +78,7 @@ export function HistoryList() {
               {backup.status === "completed" && <Button variant="ghost" size="icon" className="size-9 shrink-0" aria-label={`Download ${filename}`} title="Download backup" disabled={isDownloading} onClick={() => downloadBackupFile(backup)}><Download aria-hidden="true" /></Button>}
             </div>
           </div>;
-        }) : <div className="space-y-3 px-6 py-12 text-center"><h2 className="text-sm font-medium">{active ? "No matching backups" : "No backups yet"}</h2>{!active && <Link href="/connections" className={buttonVariants({variant: "outline", size: "sm"})}>Go to Connections</Link>}</div>}
+        }) : invalidRows === 0 ? <div className="space-y-3 px-6 py-12 text-center"><h2 className="text-sm font-medium">{active ? "No matching backups" : "No backups yet"}</h2>{!active && <Link href="/connections" className={buttonVariants({variant: "outline", size: "sm"})}>Go to Connections</Link>}</div> : null}
       </div>
     </LayerCard>
     <div className="flex flex-wrap items-center justify-between gap-4"><p role="status" className="text-xs text-muted-foreground">{isFetching ? "Updating…" : pagination && pagination.total > 0 ? `${pagination.total} ${active ? "matching " : ""}backup${pagination.total === 1 ? "" : "s"}` : ""}</p>

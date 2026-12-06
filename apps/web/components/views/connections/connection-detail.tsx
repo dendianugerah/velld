@@ -12,7 +12,7 @@ import { useConnection, useConnections } from "@/hooks/use-connections";
 import { useBackup } from "@/hooks/use-backup";
 import { typeLabels } from "@/types/base";
 import { formatSize } from "@/lib/helper";
-import { connectionTime, scheduleLabel } from "./connection-utils";
+import { connectionDetailState, connectionTime, scheduleLabel } from "./connection-utils";
 import { cn } from "@/lib/utils";
 import { DatabaseSelection } from "./database-selection";
 import { ScheduleForm } from "./connection-list/schedule-form";
@@ -38,12 +38,10 @@ export function ConnectionDetail({ id }: { id: string }) {
   const requested = searchParams.get("tab");
   const detail = useConnection(id);
   const list = useConnections();
-  const { createBackup, isCreating } = useBackup();
+  const { createBackup, isCreating } = useBackup(undefined, false);
   const [deleting, setDeleting] = useState(false);
-  const connection = detail.data && {
-    ...detail.data,
-    ...list.connections?.find((value) => value.id === id),
-  };
+  const state = connectionDetailState(detail, list.connections);
+  const connection = state.kind === "ready" ? state.connection : undefined;
   const isD1 = connection?.type === "d1";
   const isSQLite = connection?.type === "sqlite";
   const visibleSections = sections.filter(
@@ -64,39 +62,41 @@ export function ConnectionDetail({ id }: { id: string }) {
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         All connections
       </Link>
-      {detail.isLoading || list.isLoading ? (
+      {state.kind === "loading" ? (
         <div className="mx-auto max-w-[720px] space-y-8">
           <Skeleton className="h-16 w-2/3" />
           <Skeleton className="h-11 w-full" />
           <Skeleton className="h-52 w-full" />
         </div>
-      ) : !connection || detail.error || list.error ? (
+      ) : state.kind !== "ready" ? (
         <div role="alert" className="mx-auto max-w-[720px] space-y-4 text-sm">
-          <h1 className="text-xl font-semibold">Connection unavailable</h1>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              detail.refetch();
-              list.refetch();
-            }}
-          >
-            Try again
-          </Button>
+          <h1 className="text-xl font-semibold">{state.kind === "not-found" ? "Connection not found" : "Couldn’t load this connection"}</h1>
+          {state.kind === "retry" && (
+            <Button variant="secondary" disabled={detail.isFetching} onClick={() => detail.refetch()}>
+              Try again
+            </Button>
+          )}
         </div>
       ) : (
         <div className="mx-auto max-w-[720px]">
+          {state.refreshFailed && (
+            <div className="mb-5 flex flex-wrap items-center gap-3 text-sm">
+              <p role="status">Couldn’t refresh this connection. Showing the last loaded details.</p>
+              <Button variant="secondary" disabled={detail.isFetching} onClick={() => detail.refetch()}>Try again</Button>
+            </div>
+          )}
           <header className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
             <div className="flex min-w-0 items-center gap-4">
-              <DatabaseMark type={connection.type} />
+              <DatabaseMark type={state.connection.type} />
               <div className="min-w-0">
                 <h1 className="break-words text-2xl font-semibold tracking-[-0.035em]">
-                  {connection.name}
+                  {state.connection.name}
                 </h1>
                 <p className="mt-1.5 break-all text-[13px] text-muted-foreground">
-                  {typeLabels[connection.type] ?? connection.type}
+                  {typeLabels[state.connection.type] ?? state.connection.type}
                   {isSQLite
-                    ? ` · ${connection.database_name || connection.host}`
-                    : !isD1 && ` · ${connection.host}:${connection.port}`}
+                    ? ` · ${state.connection.database_name || state.connection.host}`
+                    : !isD1 && ` · ${state.connection.host}:${state.connection.port}`}
                 </p>
               </div>
             </div>
@@ -124,22 +124,22 @@ export function ConnectionDetail({ id }: { id: string }) {
             <dl className="grid grid-cols-2 gap-x-6 gap-y-6 rounded-lg border px-5 py-6 sm:grid-cols-3">
               <Stat
                 label="Last backup"
-                value={connectionTime(connection.last_backup_time)}
+                value={state.schedule || state.lastBackup ? connectionTime(state.lastBackup) : "Unavailable"}
               />
-              <Stat label="Backup schedule" value={scheduleLabel(connection)} />
+              <Stat label="Backup schedule" value={state.schedule ? scheduleLabel(state.schedule) : "Unavailable"} />
               <Stat
                 label="Database size"
                 value={
-                  Number.isFinite(connection.database_size)
-                    ? formatSize(connection.database_size)
+                  Number.isFinite(state.connection.database_size)
+                    ? formatSize(state.connection.database_size)
                     : "Unavailable"
                 }
               />
             </dl>
             {!isD1 && !isSQLite && (
               <DatabaseSelection
-                key={`${id}:${JSON.stringify(connection.selected_databases)}`}
-                connection={connection}
+                key={`${id}:${JSON.stringify(state.connection.selected_databases)}`}
+                connection={state.connection}
               />
             )}
             {section === "overview" && <ConnectionBackups connectionId={id} />}
@@ -152,18 +152,25 @@ export function ConnectionDetail({ id }: { id: string }) {
               Backup schedule
             </h2>
             <div className="mt-6">
-              <ScheduleForm
-                key={`${id}:${connection.backup_enabled}:${connection.cron_schedule}:${connection.retention_days}:${connection.s3_cleanup_on_retention}`}
-                connection={connection}
-              />
+              {state.schedule ? (
+                <ScheduleForm
+                  key={`${id}:${state.schedule.backup_enabled}:${state.schedule.cron_schedule}:${state.schedule.retention_days}:${state.schedule.s3_cleanup_on_retention}`}
+                  connection={state.schedule}
+                />
+              ) : list.isLoading ? <Skeleton className="h-24 w-full" /> : (
+                <div className="space-y-3 text-sm">
+                  <p role="status">Couldn’t load the backup schedule.</p>
+                  <Button variant="secondary" onClick={() => list.refetch()}>Try again</Button>
+                </div>
+              )}
             </div>
           </section>
           {section === "recovery" && (
             <div className="space-y-9">
-              {["postgresql", "mysql"].includes(connection.type) ? (
+              {["postgresql", "mysql"].includes(state.connection.type) ? (
                 <PointInTimeRecoveryDialog
                   key={id}
-                  connection={connection}
+                  connection={state.connection}
                   inline
                 />
               ) : (
@@ -184,7 +191,7 @@ export function ConnectionDetail({ id }: { id: string }) {
                 </div>
               )}
               <div className="border-t pt-8">
-                <UpgradeDialog key={id} connection={connection} inline />
+                <UpgradeDialog key={id} connection={state.connection} inline />
               </div>
             </div>
           )}
@@ -211,45 +218,45 @@ export function ConnectionDetail({ id }: { id: string }) {
               <dl className="mt-5 divide-y rounded-lg border px-5">
                 <Config
                   label="Engine"
-                  value={typeLabels[connection.type] ?? connection.type}
+                  value={typeLabels[state.connection.type] ?? state.connection.type}
                 />
                 {isSQLite ? (
                   <Config
                     label="File path"
-                    value={connection.database_name || connection.host}
+                    value={state.connection.database_name || state.connection.host}
                   />
                 ) : isD1 ? (
                   <>
                     <Config
                       label="Cloudflare account ID"
-                      value={connection.d1_account_id ?? ""}
+                      value={state.connection.d1_account_id ?? ""}
                     />
                     <Config
                       label="D1 database ID"
-                      value={connection.d1_database_id ?? ""}
+                      value={state.connection.d1_database_id ?? ""}
                     />
                   </>
                 ) : (
                   <>
-                    <Config label="Host" value={connection.host} />
-                    <Config label="Port" value={String(connection.port)} />
+                    <Config label="Host" value={state.connection.host} />
+                    <Config label="Port" value={String(state.connection.port)} />
                     <Config
                       label="Username"
-                      value={connection.username || "Not set"}
+                      value={state.connection.username || "Not set"}
                     />
                     <Config
                       label="Default database"
-                      value={connection.database_name || "Not set"}
+                      value={state.connection.database_name || "Not set"}
                     />
                     <Config
                       label="TLS"
-                      value={connection.ssl ? "Enabled" : "Disabled"}
+                      value={state.connection.ssl ? "Enabled" : "Disabled"}
                     />
                     <Config
                       label="SSH tunnel"
                       value={
-                        connection.ssh_enabled
-                          ? `${connection.ssh_username}@${connection.ssh_host}:${connection.ssh_port}`
+                        state.connection.ssh_enabled
+                          ? `${state.connection.ssh_username}@${state.connection.ssh_host}:${state.connection.ssh_port}`
                           : "Disabled"
                       }
                     />
@@ -272,7 +279,7 @@ export function ConnectionDetail({ id }: { id: string }) {
           </section>
           {deleting && (
             <DeleteConnectionDialog
-              connection={connection}
+              connection={state.connection}
               onClose={() => setDeleting(false)}
               onDeleted={() => router.push("/connections")}
             />
