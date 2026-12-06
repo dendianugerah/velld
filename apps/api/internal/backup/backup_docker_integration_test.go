@@ -123,6 +123,15 @@ func TestDockerPostgresBackupRestore(t *testing.T) {
 }
 
 func TestDockerMySQLBackupRestore(t *testing.T) {
+	testDockerSQLBackupRestore(t, "mysql:8.0", "MYSQL_", "1 tables into mysql:8.0")
+}
+
+func TestDockerMariaDBBackupRestore(t *testing.T) {
+	testDockerSQLBackupRestore(t, "mariadb:11.4", "MARIADB_", "1 tables into mariadb:11.4")
+}
+
+func testDockerSQLBackupRestore(t *testing.T, image, envPrefix, wantVerification string) {
+	t.Helper()
 	const (
 		sourceDB     = "velld_source"
 		targetDB     = "velld_restore"
@@ -130,8 +139,8 @@ func TestDockerMySQLBackupRestore(t *testing.T) {
 		password     = "my@:/?#$= %!pass"
 		rootPassword = "velld_test_mysql_root"
 	)
-	name, port := startDockerDatabase(t, "mysql:8.0", "3306", "MYSQL_DATABASE="+sourceDB,
-		"MYSQL_USER="+user, "MYSQL_PASSWORD="+password, "MYSQL_ROOT_PASSWORD="+rootPassword, "MYSQL_ROOT_HOST=%")
+	name, port := startDockerDatabase(t, image, "3306", envPrefix+"DATABASE="+sourceDB,
+		envPrefix+"USER="+user, envPrefix+"PASSWORD="+password, envPrefix+"ROOT_PASSWORD="+rootPassword, envPrefix+"ROOT_HOST=%")
 	openDB := func(username, passwd, database string) *sql.DB {
 		t.Helper()
 		config := mysql.NewConfig()
@@ -169,20 +178,20 @@ func TestDockerMySQLBackupRestore(t *testing.T) {
 	s := newTestBackupService(t)
 	sourceConn := importDockerMySQL(t, s, name, port, sourceDB)
 	if sourceConn.Username != user || sourceConn.Password != password {
-		t.Fatal("Docker import did not preserve the MySQL credentials")
+		t.Fatal("Docker import did not preserve the SQL credentials")
 	}
 	targetConn := *sourceConn
 	targetConn.DatabaseName = targetDB
-	backupAndRestore(t, s, *sourceConn, saveTestConnection(t, s, targetConn))
+	backupAndRestore(t, s, *sourceConn, saveTestConnection(t, s, targetConn), wantVerification)
 
 	target := openDB(user, password, targetDB)
 	var rows string
 	err := target.QueryRowContext(t.Context(),
 		"SELECT GROUP_CONCAT(CONCAT(id, ':', label) ORDER BY id) FROM examples").Scan(&rows)
 	if err != nil || rows != "1:first,2:café" {
-		t.Fatalf("restored MySQL rows = %q, error %v", rows, err)
+		t.Fatalf("restored %s rows = %q, error %v", image, rows, err)
 	}
-	t.Log("discovered and imported live MySQL container; restored 2 matching rows")
+	t.Logf("discovered and imported live %s container; restored 2 matching rows", image)
 }
 
 func importDockerMySQL(t *testing.T, s *BackupService, name string, port int, dbName string) *connection.StoredConnection {
@@ -287,7 +296,7 @@ func TestDockerMongoBackupRestore(t *testing.T) {
 	targetConn := sourceConn
 	// Restore selects the archive's original namespace, so use a fresh server.
 	targetConn.Port = targetPort
-	backupAndRestore(t, s, sourceConn, saveTestConnection(t, s, targetConn))
+	backupAndRestore(t, s, sourceConn, saveTestConnection(t, s, targetConn), "1 collections and 2 documents into mongo:7.0")
 
 	cursor, err := target.Database(dbName).Collection("examples").Find(t.Context(), bson.D{},
 		options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}))
@@ -304,7 +313,7 @@ func TestDockerMongoBackupRestore(t *testing.T) {
 	t.Logf("restored %d matching MongoDB documents", len(got))
 }
 
-func backupAndRestore(t *testing.T, s *BackupService, source, target connection.StoredConnection) {
+func backupAndRestore(t *testing.T, s *BackupService, source, target connection.StoredConnection, wantVerification string) {
 	t.Helper()
 	artifact, err := s.CreateBackup(source.ID)
 	if err != nil {
@@ -316,10 +325,5 @@ func backupAndRestore(t *testing.T, s *BackupService, source, target connection.
 	if err := s.RestoreBackup(artifact.ID.String(), target.ID); err != nil {
 		t.Fatalf("restore %s backup: %v", source.Type, err)
 	}
-	assertRestoreCheck(t, s, artifact.ID.String(), VerificationPassed, wantRestoreCheck[source.Type])
-}
-
-var wantRestoreCheck = map[string]string{
-	"mysql":   "1 tables into mysql:8.0",
-	"mongodb": "1 collections and 2 documents into mongo:7.0",
+	assertRestoreCheck(t, s, artifact.ID.String(), VerificationPassed, wantVerification)
 }
