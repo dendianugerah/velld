@@ -29,6 +29,8 @@ Open [localhost:3000](http://localhost:3000) and sign in with the admin credenti
 
 These images are built from `main`. For unreleased features on `dendi/develop` or to opt in to Docker discovery, see the [installation guide](https://velld.vercel.app/docs/installation).
 
+Using an SSH jump host? [Verify its host key and mount the known_hosts file](https://velld.vercel.app/docs/databases#connect-over-ssh) before testing the connection.
+
 If you configure email notifications, `SMTP_FROM` sets the recipient, not the sender. Velld sends from `SMTP_USER`.
 
 ## Contributing and security

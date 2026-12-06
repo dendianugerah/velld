@@ -27,9 +27,64 @@ D1 restore checks import the export into temporary SQLite and check its integrit
 
 ## Connect over SSH
 
+Velld checks the jump host's public host key before authenticating. Existing SSH connections also need a verified entry when you upgrade to a version with host key verification.
+
+### Verify the jump host key
+
+1. Ask the jump host administrator for its host key fingerprint over a trusted channel. For Ed25519, the administrator can run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the jump host.
+2. Fetch the candidate key using the exact host and port you'll enter in Velld:
+
+   ```bash
+   ssh-keyscan -p 22 -t ed25519 jump.example.com > jump-host.candidate
+   ssh-keygen -lf jump-host.candidate
+   ```
+
+3. Only add the key if the fingerprints match. Use the full OpenSSH `known_hosts` line from the scan. For a non-default port, the entry starts with `[jump.example.com]:2222` instead of `jump.example.com`. Velld prefers Ed25519; if the server doesn't offer it, use a verified ECDSA or RSA host key instead.
+
+### Install the known_hosts file
+
+**Local API:** Add the verified line to the API user's `~/.ssh/known_hosts`. To use a different file, set `VELLD_SSH_KNOWN_HOSTS=/absolute/path/to/known_hosts` before starting the API. The value is a file path, not the host key.
+
+**Docker Compose:** From your Velld checkout:
+
+1. Add the verified line to a file named `velld_known_hosts` next to your Compose file. Add this to `.env`:
+
+   ```dotenv
+   VELLD_SSH_KNOWN_HOSTS=/run/velld/known_hosts
+   ```
+
+2. Create `docker-compose.ssh.yml` next to your main Compose file to mount it read-only in the API container:
+
+   ```yaml
+   services:
+     api:
+       volumes:
+         - type: bind
+           source: ./velld_known_hosts
+           target: /run/velld/known_hosts
+           read_only: true
+           bind:
+             create_host_path: false
+   ```
+
+3. Recreate the API container. Use the same Compose files as your installation, with the SSH overlay last. For a source install:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.ssh.yml \
+     up -d --force-recreate api
+   ```
+
+   For published images that include host key verification, use `docker-compose.prebuilt.yml` as the first file instead. Keep the SSH overlay in subsequent Compose commands.
+
+### Test the connection
+
 Expand the SSH settings, enable the tunnel, and enter the jump host, port (usually `22`), and username. Choose password or private-key authentication. The database host and port must be reachable **from the jump host**.
 
-Example: set the SSH host to `jump.example.com:22` (host and port in separate fields), and the database host to `10.0.2.15` with port `5432`. Keep the database credentials in the database fields.
+For example, enter `jump.example.com` and port `22` in the SSH fields, and `10.0.2.15` and port `5432` in the database fields. Select **Test connection**.
+
+- **Cannot load SSH known_hosts:** Check that the API can read the file. For Compose, the environment variable must point to the path inside the container.
+- **SSH host is not enrolled:** Check that the entry matches the SSH host and port in Velld.
+- **SSH host key changed:** Verify the replacement with the jump host administrator before updating the file.
 
 ## Discover Docker databases
 

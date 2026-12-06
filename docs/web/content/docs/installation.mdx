@@ -38,6 +38,7 @@ Edit `.env` before starting:
 | `RESTORE_CHECK_ENABLED` | Set to `false` to disable automatic restore checks. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Optional SMTP settings. Environment values override the corresponding UI settings. Velld uses the SMTP username as the sender. |
 | `SMTP_FROM` | Optional notification **recipient**, not the sender. When set, it overrides the recipient in Settings. |
+| `VELLD_SSH_KNOWN_HOSTS` | Path to a trusted OpenSSH `known_hosts` file for SSH jump hosts. With Compose, use a path inside the API container and [mount the file read-only](/docs/databases#connect-over-ssh). |
 | `VELLD_PITR_WAL_DIR` | Required only for PostgreSQL [point-in-time recovery](/docs/restore-best-practices#point-in-time-recovery). Set it to the WAL archive mount path inside the API container. |
 
 Put the generated values in `.env`, not the shell command that produced them. Don't commit the file.
