@@ -72,7 +72,7 @@ func (cm *ConnectionManager) connect(ctx context.Context, config ConnectionConfi
 		if err != nil {
 			return nil, fmt.Errorf("failed to create SSH tunnel: %w", err)
 		}
-		if err = probe.tunnel.start(ctx); err != nil {
+		if err = probe.tunnel.StartContext(ctx); err != nil {
 			return nil, fmt.Errorf("failed to start SSH tunnel: %w", err)
 		}
 		config.Host, config.Port = "127.0.0.1", probe.tunnel.GetLocalPort()

@@ -1,10 +1,12 @@
 package connection
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -56,6 +58,12 @@ func TestSSHTunnelVerifiesKnownHostAtConfiguredPort(t *testing.T) {
 }
 
 func TestSSHTunnelUsesEnrolledEd25519KeyAndClosesListener(t *testing.T) {
+	t.Run("stop", func(t *testing.T) { testSSHTunnelClosesListener(t, false) })
+	t.Run("cancel", func(t *testing.T) { testSSHTunnelClosesListener(t, true) })
+}
+
+func testSSHTunnelClosesListener(t *testing.T, cancelContext bool) {
+	t.Helper()
 	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +98,9 @@ func TestSSHTunnelUsesEnrolledEd25519KeyAndClosesListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverResult := make(chan error, 1)
+	serverDone := make(chan struct{})
 	go func() {
+		defer close(serverDone)
 		socket, err := listener.AcceptTCP()
 		if err != nil {
 			serverResult <- err
@@ -107,7 +117,9 @@ func TestSSHTunnelUsesEnrolledEd25519KeyAndClosesListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tunnel.start(t.Context()); err != nil {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := tunnel.StartContext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer tunnel.Stop()
@@ -115,14 +127,67 @@ func TestSSHTunnelUsesEnrolledEd25519KeyAndClosesListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := tunnel.listener.Addr().String()
-	if err := tunnel.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if err := tunnel.Stop(); err != nil {
+	if cancelContext {
+		cancel()
+		select {
+		case <-serverDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancel did not close the SSH client")
+		}
+	} else if err := tunnel.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
 		conn.Close()
 		t.Fatal("SSH listener still accepts connections after stop")
+	}
+	if err := tunnel.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHTunnelStartContextCancelsStalledHandshake(t *testing.T) {
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := listener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	t.Setenv("VELLD_SSH_KNOWN_HOSTS", path)
+	line := knownhosts.Line([]string{listener.Addr().String()}, sshTestHostKey(t))
+	if err := os.WriteFile(path, []byte(line+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tunnel, err := NewSSHTunnel("127.0.0.1", listener.Addr().(*net.TCPAddr).Port, "jump", "placeholder", "", "db.test", 5432)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- tunnel.StartContext(ctx) }()
+
+	socket, err := listener.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	if err := socket.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := socket.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SSH handshake did not stop on cancellation")
 	}
 }

@@ -96,25 +96,26 @@ func knownSSHHostKeys() (ssh.HostKeyCallback, error) {
 	}, nil
 }
 
-// Start establishes the SSH tunnel
+// Start establishes the SSH tunnel until Stop is called.
 func (tunnel *SSHTunnel) Start() error {
-	return tunnel.start(context.Background())
+	return tunnel.StartContext(context.Background())
 }
 
-func (tunnel *SSHTunnel) start(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// StartContext establishes the SSH tunnel and closes it when ctx is done.
+func (tunnel *SSHTunnel) StartContext(ctx context.Context) error {
+	startupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", tunnel.server)
+	raw, err := (&net.Dialer{}).DialContext(startupCtx, "tcp", tunnel.server)
 	if err != nil {
 		return fmt.Errorf("failed to dial SSH server: %w", err)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	stop := context.AfterFunc(startupCtx, func() { _ = raw.Close() })
 	conn, chans, reqs, err := ssh.NewClientConn(raw, tunnel.server, tunnel.config)
 	stopped := stop()
-	if err != nil || !stopped || ctx.Err() != nil {
+	if err != nil || !stopped || startupCtx.Err() != nil {
 		_ = raw.Close()
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if startupCtx.Err() != nil {
+			return startupCtx.Err()
 		}
 		return fmt.Errorf("SSH handshake failed: %w", err)
 	}
@@ -126,9 +127,15 @@ func (tunnel *SSHTunnel) start(ctx context.Context) error {
 		return fmt.Errorf("failed to listen on local port: %w", err)
 	}
 	tunnel.listener = listener
+	if err := startupCtx.Err(); err != nil {
+		_ = tunnel.Stop()
+		return err
+	}
 
 	// Start forwarding in background
 	go func() {
+		stopOnCancel := context.AfterFunc(ctx, func() { _ = tunnel.Stop() })
+		defer stopOnCancel()
 		defer listener.Close()
 		for {
 			conn, err := listener.Accept()
