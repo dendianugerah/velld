@@ -46,6 +46,8 @@ func TestDockerRestoreCheckFailureAlerts(t *testing.T) {
 			conn := saveTestConnection(t, s, connection.StoredConnection{
 				Type: tc.dbType, Host: "127.0.0.1", Port: 1, DatabaseName: "shop", Username: "velld",
 			})
+			t.Setenv("VELLD_ALLOW_HTTP_WEBHOOKS", "true")
+			t.Setenv("VELLD_NOTIFICATION_ALLOWED_HOSTS", "127.0.0.1")
 			enabled, url := true, webhook.URL
 			if _, err := s.settingsService.UpdateUserSettings(conn.UserID,
 				&settings.UpdateSettingsRequest{NotifyWebhook: &enabled, WebhookURL: &url}); err != nil {
@@ -53,7 +55,7 @@ func TestDockerRestoreCheckFailureAlerts(t *testing.T) {
 			}
 
 			id := uuid.New()
-			path := filepath.Join(s.backupDir, backupFilename(tc.dbType, "shop", "20260101_000000", id))
+			path := filepath.Join(s.backupDir, backupFilename(tc.dbType, id))
 			writeRestoreCheckFixture(t, path, tc.content)
 			now := time.Now()
 			if err := s.backupRepo.CreateBackup(&Backup{ID: id, ConnectionID: conn.ID, Status: "completed",
