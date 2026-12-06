@@ -6,7 +6,11 @@ import { Bell, Cloud, LogOut, UserRound } from "lucide-react";
 import { useProfile } from "@/hooks/use-profile";
 import { logout } from "@/lib/helper";
 import { PageHeader } from "@/components/layout/page-header";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  navigationIconClass,
+  navigationItemClass,
+} from "@/components/layout/navigation-styles";
+import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NotificationSettings } from "./notification-settings";
 import { S3StorageSettings } from "./s3-storage-settings";
@@ -21,28 +25,45 @@ const sections = [
 type Section = (typeof sections)[number]["id"];
 
 export function ProfileSettings() {
-  const { data: profile, isLoading } = useProfile();
+  const { data: profile, isLoading, error, refetch } = useProfile();
   const [section, setSection] = useState<Section>("account");
 
   return (
     <>
       <PageHeader title="Settings" />
-      <div className="mx-auto max-w-[840px]">
-        <nav aria-label="Settings sections" className="mb-8">
-          <SegmentedControl
-            label="Settings section"
-            value={section}
-            onChange={setSection}
-            options={sections.map(({ id, label, icon }) => ({
-              value: id,
-              label,
-              icon,
-            }))}
-          />
+      <div className="mx-auto flex max-w-[1000px] flex-col gap-8 md:flex-row md:gap-12">
+        <nav
+          aria-label="Settings sections"
+          className="flex shrink-0 flex-wrap gap-1 border-b pb-3 md:w-40 md:flex-col md:self-start md:border-0 md:pb-0 md:sticky md:top-8"
+        >
+          {sections.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSection(id)}
+              aria-pressed={section === id}
+              aria-controls={`settings-${id}`}
+              className={cn(navigationItemClass(section === id), "shrink-0")}
+            >
+              <Icon
+                className={navigationIconClass}
+                strokeWidth={1.7}
+                aria-hidden="true"
+              />
+              {label}
+            </button>
+          ))}
         </nav>
-        <div className="min-w-0 pb-8">
-          <div hidden={section !== "account"}>
-            <SettingsSection id="account" title="Account">
+        <div className="min-w-0 flex-1 pb-8">
+          <div id="settings-account" hidden={section !== "account"}>
+            <SettingsSection
+              id="account"
+              title="Account"
+              error={error}
+              onRetry={() => {
+                void refetch();
+              }}
+            >
               <SettingsCard className="flex items-center gap-4 space-y-0">
                 <div
                   className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-primary/15 bg-primary/5 text-primary"
@@ -61,8 +82,7 @@ export function ProfileSettings() {
                   )}
                 </div>
               </SettingsCard>
-              <div className="mt-6 flex items-center justify-between gap-4 rounded-xl border px-5 py-4 sm:px-6">
-                <h3 className="text-[13px] font-medium">Session</h3>
+              <div className="mt-6 border-t pt-6">
                 <Button variant="secondary" onClick={logout}>
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   Sign out
@@ -72,10 +92,10 @@ export function ProfileSettings() {
           </div>
 
           {/* Keep forms mounted so switching sections doesn't discard unsaved changes. */}
-          <div hidden={section !== "storage"}>
+          <div id="settings-storage" hidden={section !== "storage"}>
             <S3StorageSettings />
           </div>
-          <div hidden={section !== "notifications"}>
+          <div id="settings-notifications" hidden={section !== "notifications"}>
             <NotificationSettings />
           </div>
         </div>

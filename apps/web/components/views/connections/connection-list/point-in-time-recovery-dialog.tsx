@@ -6,7 +6,12 @@ import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/api-client";
 import type { BackupBranch } from "@/lib/api/backups";
 import type { Connection } from "@/types/connection";
-import { RecoveryAlert, RecoveryDialogLayout, useInitialRecoveryData, useRecoveryRequest } from "../../recovery-helpers";
+import {
+  RecoveryAlert,
+  RecoveryDialogLayout,
+  useInitialRecoveryData,
+  useRecoveryRequest,
+} from "../../recovery-helpers";
 
 type RecoveryStatus = { from?: string; through?: string };
 const recoveryFailure = "Point-in-time recovery failed.";
@@ -17,7 +22,9 @@ const heading = {
 };
 
 async function loadStatus(endpoint: string, signal: AbortSignal) {
-  const { data } = await apiRequest<{ data: RecoveryStatus }>(endpoint, { signal });
+  const { data } = await apiRequest<{ data: RecoveryStatus }>(endpoint, {
+    signal,
+  });
   return data;
 }
 
@@ -34,18 +41,38 @@ export function PointInTimeRecoveryDialog({
   const mysql = connection.type === "mysql";
   const [target, setTarget] = useState("");
   const [recovered, setRecovered] = useState<BackupBranch | null>(null);
+  const [removing, setRemoving] = useState(false);
   const { pending, error, setError, run } = useRecoveryRequest(endpoint);
-  const { data: status, setData: setStatus } = useInitialRecoveryData(endpoint, loadStatus, setError, recoveryFailure);
+  const { data: status, setData: setStatus } = useInitialRecoveryData(
+    endpoint,
+    loadStatus,
+    setError,
+    recoveryFailure,
+  );
 
   function remove() {
-    if (!window.confirm("Remove this recovery baseline?")) return;
-    return run(recoveryFailure, signal => apiRequest(endpoint, { method: "DELETE", signal }), () => setStatus({}));
+    return run(
+      recoveryFailure,
+      (signal) => apiRequest(endpoint, { method: "DELETE", signal }),
+      () => {
+        setStatus({});
+        setRemoving(false);
+        setTarget("");
+      },
+    );
   }
 
   function prepare() {
-    return run(recoveryFailure,
-      signal => apiRequest<{ data: RecoveryStatus }>(endpoint, { method: "POST", body: "{}", signal }),
-      ({ data }) => setStatus(data));
+    return run(
+      recoveryFailure,
+      (signal) =>
+        apiRequest<{ data: RecoveryStatus }>(endpoint, {
+          method: "POST",
+          body: "{}",
+          signal,
+        }),
+      ({ data }) => setStatus(data),
+    );
   }
 
   function restore() {
@@ -54,13 +81,16 @@ export function PointInTimeRecoveryDialog({
       setError("Choose a valid timestamp.");
       return;
     }
-    return run(recoveryFailure,
-      signal => apiRequest<{ data: BackupBranch }>(endpoint, {
-        method: "POST",
-        body: JSON.stringify({ target: date.toISOString() }),
-        signal,
-      }),
-      ({ data }) => setRecovered(data));
+    return run(
+      recoveryFailure,
+      (signal) =>
+        apiRequest<{ data: BackupBranch }>(endpoint, {
+          method: "POST",
+          body: JSON.stringify({ target: date.toISOString() }),
+          signal,
+        }),
+      ({ data }) => setRecovered(data),
+    );
   }
 
   return (
@@ -71,17 +101,25 @@ export function PointInTimeRecoveryDialog({
       description={`Restore an unmasked copy of ${connection.name} in a temporary Docker database. The source is not overwritten.`}
       finished={!!recovered}
       onCloseAutoFocus={(event) => {
-        const trigger = document.getElementById(`connection-actions-${connection.id}`);
+        const trigger = document.getElementById(
+          `connection-actions-${connection.id}`,
+        );
         if (trigger) {
           event.preventDefault();
           trigger.focus();
         }
       }}
-      actions={!recovered && status && (
-        <Button disabled={pending || (!!status.from && !target)} onClick={status.from ? restore : prepare}>
-          {status.from ? "Restore copy" : "Create baseline"}
-        </Button>
-      )}
+      actions={
+        !recovered &&
+        status && (
+          <Button
+            disabled={pending || (!!status.from && !target)}
+            onClick={status.from ? restore : prepare}
+          >
+            {status.from ? "Restore copy" : "Create baseline"}
+          </Button>
+        )
+      }
     >
       {error && <RecoveryAlert>{error}</RecoveryAlert>}
       {recovered ? (
@@ -97,7 +135,8 @@ export function PointInTimeRecoveryDialog({
             onFocus={(event) => event.currentTarget.select()}
           />
           <p className="text-sm text-muted-foreground">
-            Unmasked copy · Expires {new Date(recovered.expires_at).toLocaleString()}
+            Unmasked copy · Expires{" "}
+            {new Date(recovered.expires_at).toLocaleString()}
           </p>
         </div>
       ) : status?.from ? (
@@ -113,7 +152,9 @@ export function PointInTimeRecoveryDialog({
             )}
           </p>
           <label htmlFor="pitr-target" className="text-sm font-medium">
-            {mysql ? "Restore to before (local time)" : "Restore timestamp (local time)"}
+            {mysql
+              ? "Restore to before (local time)"
+              : "Restore timestamp (local time)"}
           </label>
           <Input
             id="pitr-target"
@@ -125,14 +166,47 @@ export function PointInTimeRecoveryDialog({
           />
           <div className="flex flex-wrap gap-2">
             {mysql && (
-              <Button variant="outline" size="sm" disabled={pending} onClick={prepare}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                onClick={prepare}
+              >
                 Archive new logs
               </Button>
             )}
-            <Button variant="ghost" size="sm" disabled={pending} onClick={remove}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={() => setRemoving(true)}
+            >
               Remove baseline
             </Button>
           </div>
+          {removing && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4">
+              <p className="text-sm">Remove this recovery baseline?</p>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => setRemoving(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={pending}
+                  onClick={remove}
+                >
+                  Remove baseline
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         status && (

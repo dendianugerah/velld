@@ -62,7 +62,7 @@ export function RestorePanel({ backup }: { backup: Backup }) {
       {!isLoading && !error && !compatible.length && (
         <p className="text-sm text-muted-foreground">
           No compatible connections.{" "}
-          <Link className="text-primary underline" href="/connections">
+          <Link className="text-primary underline" href="/connections/new">
             Add a connection
           </Link>
           .

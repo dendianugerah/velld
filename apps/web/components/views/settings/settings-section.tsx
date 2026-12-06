@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 export function SettingsSection({
   id,
@@ -13,6 +14,7 @@ export function SettingsSection({
   description,
   isLoading,
   error,
+  onRetry,
   children,
 }: {
   id: string;
@@ -20,6 +22,7 @@ export function SettingsSection({
   description?: string;
   isLoading?: boolean;
   error?: unknown;
+  onRetry?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -36,9 +39,17 @@ export function SettingsSection({
         </p>
       )}
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-destructive">
-          Couldn’t load {title.toLowerCase()} settings. Please try again.
-        </p>
+        <div
+          role="alert"
+          className="mt-4 space-y-3 rounded-xl border p-5 text-sm"
+        >
+          <p>Couldn’t load {title.toLowerCase()} settings.</p>
+          {onRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry}>
+              Try again
+            </Button>
+          )}
+        </div>
       ) : isLoading ? (
         <SettingsCard>
           {[0, 1, 2].map((i) => (
