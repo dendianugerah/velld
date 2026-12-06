@@ -43,7 +43,7 @@ afterEach(() => {
 test("rejects invalid API configuration before sending any request to the API", async () => {
   for (const apiUrl of [undefined, "javascript:alert(1)", "/api", "https://user:pass@api.example.test/"]) {
     config = { apiUrl };
-    await expect(apiRequest("/api/connections")).rejects.toThrow("Set NEXT_PUBLIC_API_URL");
+    await expect(apiRequest("/api/connections")).rejects.toThrow("Set VELLD_API_URL");
   }
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(4).fill("/api/config"));
 });

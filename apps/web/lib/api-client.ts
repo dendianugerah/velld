@@ -13,7 +13,7 @@ async function getConfig() {
           url.username || url.password || url.search || url.hash) throw new TypeError();
       API_BASE = url.href.replace(/\/+$/, '');
     } catch {
-      throw new Error('Set NEXT_PUBLIC_API_URL to a valid HTTP or HTTPS API URL.');
+      throw new Error('Set VELLD_API_URL to a valid HTTP or HTTPS API URL.');
     }
   }
   return API_BASE;
