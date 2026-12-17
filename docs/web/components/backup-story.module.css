@@ -3,6 +3,9 @@
   z-index: 1;
   background: #fff;
   padding: 64px 0 96px;
+  max-width: 1184px;
+  margin-inline: auto;
+  border-top: 1px solid #e8e8e8;
   --ink: #161616;
   --body: #40484c;
   --muted: #5f676b;
@@ -10,24 +13,23 @@
   --accent: var(--brand, oklch(57.72% 0.2324 260));
 }
 .intro, .sequence {
-  max-width: 1360px;
+  max-width: 1184px;
   margin-inline: auto;
   padding-inline: 24px;
 }
-.intro { text-align: center; }
+.intro { text-align: start; }
 .eyebrow {
   margin: 0 0 16px;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
 }
 .intro h2 {
   margin: 0 auto;
-  font-size: clamp(32px, 3vw, 44px);
-  font-weight: 650;
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 550;
   letter-spacing: -0.05em;
   line-height: 1.1;
   text-wrap: balance;
@@ -36,16 +38,16 @@
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   align-items: start;
-  gap: clamp(40px, 5vw, 72px);
-  margin-top: 56px;
+  gap: clamp(32px, 4vw, 56px);
+  margin-top: 40px;
 }
 .drawing {
   min-width: 0;
   margin: 0;
   padding: 24px;
   border: 1px solid #efefef;
-  border-radius: 20px;
-  background: #fafafa;
+  border-radius: 10px;
+  background: #fcfcfd;
 }
 @media (min-width: 760px) and (min-height: 700px) {
   .drawing { position: sticky; top: 64px; }
@@ -158,12 +160,12 @@
 @keyframes flow { to { stroke-dashoffset: -14; } }
 
 @media (max-width: 759px) {
-  .story { padding: 40px 0 72px; }
-  .intro, .sequence { padding-inline: 20px; }
+  .story { padding: 40px 0 56px; margin-inline: 20px; }
+  .intro, .sequence { padding-inline: 0; }
   .eyebrow { margin-bottom: 12px; font-size: 12px; }
   .intro h2 { font-size: 28px; }
   .sequence { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 32px; }
-  .drawing { padding: 12px; border-radius: 14px; }
+  .drawing { padding: 12px; border-radius: 8px; }
   .label { font-size: 22px; opacity: 0; }
   .face { display: none; }
   .base .label, .part[data-focus] .label { opacity: 1; }

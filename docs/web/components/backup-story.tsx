@@ -71,7 +71,7 @@ export function BackupStory() {
   return (
     <section ref={story} className={styles.story} aria-labelledby="backup-story-title">
       <header className={styles.intro}>
-        <p className={styles.eyebrow}>PostgreSQL · MySQL · MongoDB</p>
+        <p className={styles.eyebrow}>How it works</p>
         <h2 id="backup-story-title">From database to verified backup.</h2>
       </header>
 
