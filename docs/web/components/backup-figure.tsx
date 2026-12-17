@@ -106,6 +106,7 @@ export function BackupFigure({ active }: { active: number }) {
 
   return (
     <svg className={styles.svg} viewBox="-345 -185 675 495" data-stage={active} aria-hidden="true">
+      <polygon className={styles.ground} points={pts(P(-15, -15), P(260, -15), P(260, 235), P(-15, 235))} transform="translate(0 24)" />
       <g className={styles.part} data-state={state("bucket")} data-focus={focus[active] === "bucket" || undefined}>
         <Cylinder x={192} y={-80} z={150} r={34} h={46} bands={1} />
         <text className={styles.label} data-label="bucket" x={P(192, -80, 150)[0]} y={P(192, -80, 150)[1] + 40} textAnchor="middle">s3://bucket</text>
@@ -149,7 +150,7 @@ export function BackupFigure({ active }: { active: number }) {
       <g className={styles.part} data-state={state("database")} data-focus={focus[active] === "database" || undefined}>
         <Box x={30} y={320} w={90} d={90} h={10} />
         <Cylinder x={75} y={365} z={10} r={30} h={56} bands={2} />
-        <text className={styles.label} data-label="database" x={P(30, 410, 0)[0] + 10} y={P(30, 410, 0)[1] + 26}>database host</text>
+        <text className={styles.label} data-label="database" x={P(75, 365, 0)[0]} y={P(120, 410, 0)[1] + 28} textAnchor="middle">database host</text>
       </g>
 
       <g className={styles.part} data-state={state("container")} data-focus={focus[active] === "container" || undefined}>
