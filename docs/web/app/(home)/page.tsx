@@ -16,6 +16,7 @@ import styles from "./page.module.css";
 const repository = "https://github.com/dendianugerah/velld";
 const databaseWords = ["databases.", "Postgres.", "MySQL.", "MongoDB.", "D1."];
 const databaseIcons = [null, "/images/postgresql.svg", "/images/mysql.svg", "/images/mongodb.svg", null];
+const databaseEngines = ["all", "postgres", "mysql", "mongodb", "d1"] as const;
 const activities = [
   { word: "building.", icon: Code2 },
   { word: "shipping.", icon: Rocket },
@@ -56,8 +57,8 @@ export default function HomePage() {
             className={styles.pageDither}
             pattern="clouds"
             colors="oklch(0.5772 0.2324 260)"
-            intensity={0.4}
-            speed={0.25}
+            intensity={0.28}
+            speed={0.15}
             dotSize={2}
             interactive
           />
@@ -72,6 +73,7 @@ export default function HomePage() {
                     setDatabaseIndex((index) => (index + 1) % databaseWords.length)
                   }
                   aria-label={`${databaseWords[databaseIndex]} Swap database`}
+                  aria-controls="backup-walkthrough"
                 >
                   <span className={styles.chipIcon} aria-hidden="true">
                     {databaseIcons[databaseIndex] ? (
@@ -116,7 +118,7 @@ export default function HomePage() {
           <p className={styles.description}>
             <span className={styles.highlight}>Open source. On your own server.</span>
           </p>
-          <BackupStory />
+          <BackupStory key={databaseIndex} engine={databaseEngines[databaseIndex]} />
         </section>
       </main>
 

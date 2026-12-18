@@ -78,11 +78,11 @@
   z-index: -1;
   width: min(100%, 1360px);
   margin-inline: auto;
-  max-height: 430px;
-  opacity: 0.18;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(#000 60%, transparent);
+  max-height: 300px;
+  opacity: 0.08;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(#000, transparent);
   -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(#000 60%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(#000, transparent);
   mask-composite: intersect;
 }
 .wordChip {
@@ -203,9 +203,14 @@
   .hero { padding: 48px 20px 24px; }
   .title { font-size: clamp(1.5rem, 7.8vw, 2.8rem); letter-spacing: -.06em; line-height: 1.4; }
   .description { font-size: .875rem; margin-top: 20px; }
+  .pageDither { max-height: 220px; }
   .wordChip::after {
     content: "";
     position: absolute;
     inset: -6px 0;
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wordStack > span,
+  .buildingChip .chipIcon svg { transition: none; }
 }

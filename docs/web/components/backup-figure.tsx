@@ -1,85 +1,51 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type CSSProperties } from "react";
 import styles from "./backup-story.module.css";
 
-type V = [number, number];
-
-// Isometric projection: +x runs right-down, +y runs left-down, +z is up.
-const P = (x: number, y: number, z = 0): V => [
-  Math.round((x - y) * 0.866 * 10) / 10,
-  Math.round(((x + y) * 0.5 - z) * 10) / 10,
-];
-const pts = (...v: V[]) => v.map((p) => p.join(",")).join(" ");
-const line = (...v: V[]) => "M" + v.map((p) => p.join(" ")).join("L");
-
-type Part = { x: number; y: number; z?: number; w: number; d: number; h: number };
-
-function Box({ x, y, z = 0, w, d, h }: Part) {
-  const t = z + h;
-  return (
-    <>
-      <polygon className={styles.side} points={pts(P(x, y + d, z), P(x + w, y + d, z), P(x + w, y + d, t), P(x, y + d, t))} />
-      <polygon className={styles.side} points={pts(P(x + w, y, z), P(x + w, y + d, z), P(x + w, y + d, t), P(x + w, y, t))} />
-      <polygon className={styles.top} points={pts(P(x, y, t), P(x + w, y, t), P(x + w, y + d, t), P(x, y + d, t))} />
-    </>
-  );
+// A small physical world, rather than a diagram of every implementation detail.
+// The blue cartridge is the same backup in all three places.
+function Slab({ w, d, h = 14, className = "" }: { w: number; d: number; h?: number; className?: string }) {
+  return <g className={className}>
+    <path className={styles.slabLeft} d={`M${-w} 0L0 ${d}V${d + h}L${-w} ${h}Z`} />
+    <path className={styles.slabRight} d={`M0 ${d}L${w} 0V${h}L0 ${d + h}Z`} />
+    <path className={styles.slabTop} d={`M0 ${-d}L${w} 0L0 ${d}L${-w} 0Z`} />
+  </g>;
 }
 
-function Cylinder({ x, y, z, r, h, bands = 0 }: { x: number; y: number; z: number; r: number; h: number; bands?: number }) {
-  const [bx, by] = P(x, y, z);
-  const ty = by - h;
-  const rx = r * 1.2247;
-  const ry = r * 0.7071;
-  const arcs = Array.from({ length: bands }, (_, i) => by - (h * (i + 1)) / (bands + 1));
-  return (
-    <>
-      <path className={styles.side} d={"M" + (bx - rx) + " " + ty + "L" + (bx - rx) + " " + by + "A" + rx + " " + ry + " 0 0 0 " + (bx + rx) + " " + by + "L" + (bx + rx) + " " + ty + "Z"} />
-      {arcs.map((ay) => (
-        <path key={ay} className={styles.detail} d={"M" + (bx - rx) + " " + ay + "A" + rx + " " + ry + " 0 0 0 " + (bx + rx) + " " + ay} />
-      ))}
-      <ellipse className={styles.top} cx={bx} cy={ty} rx={rx} ry={ry} />
-    </>
-  );
+function Database({ restored = false }: { restored?: boolean }) {
+  return <g className={restored ? styles.blueDatabase : styles.databaseBody}>
+    <path className={styles.cylinderSide} d="M-49 -80V-7C-49 26 49 26 49 -7V-80Z" />
+    <path className={styles.cylinderBand} d="M-49 -55C-49 -23 49 -23 49 -55M-49 -30C-49 2 49 2 49 -30" />
+    <ellipse className={styles.cylinderTop} cy={-80} rx={49} ry={25} />
+    <ellipse className={styles.diskInset} cy={-80} rx={34} ry={17} />
+    <path className={styles.diskGlint} d="M-34 -84C-27 -98 10 -102 27 -91" />
+    <circle className={styles.indicator} cx={24} cy={7} r={3} />
+  </g>;
 }
 
-function Tag({ at, text, tone }: { at: V; text: string; tone?: "ok" | "warn" }) {
-  const width = text.length * 6.6 + 18;
-  return (
-    <g transform={"translate(" + at[0] + " " + at[1] + ")"}>
-      <g className={styles.tag} data-tone={tone}>
-        <rect x={-width / 2} y={-11} width={width} height={22} rx={4} />
-        <text x={0} y={3.8} textAnchor="middle">{text}</text>
-      </g>
-    </g>
-  );
+function Cartridge() {
+  return <g className={styles.cartridge}>
+    <Slab w={55} d={30} h={18} />
+    <path className={styles.cartridgeInset} d="M0 -23L41 0L0 23L-41 0Z" />
+    <path className={styles.cartridgeStripe} d="M-21 -18L34 12V28L25 33V17L-30 -13Z" />
+    <path className={styles.cartridgeMark} d="M-19 -2L-8 4L7 -5M-19 4L-8 10L7 1" />
+    <path className={styles.cartridgeRidge} d="M-45 9L-11 28M10 33L44 14" />
+  </g>;
 }
 
-// Data paths, in world coordinates, follow the code's order of operations.
-const routes = {
-  connect: line(P(75, 335, 41), P(75, 205, 41)),
-  dump: line(P(90, 170, 14), P(130, 170, 14), P(130, 130, 14)),
-  write: line(P(150, 110, 14), P(192, 110, 14), P(192, 85, 14)),
-  upload: line(P(192, 55, 44), P(192, 55, 172), P(192, -46, 172)),
-  verify: line(P(226, 55, 14), P(290, 55, 14), P(290, 110, 14), P(338, 110, 14)),
-};
-const packets: Record<number, string[]> = {
-  1: [routes.connect + line(P(75, 205, 41), P(75, 205, 14)).replace("M", "L") + routes.dump.replace("M", "L") + routes.write.replace("M", "L")],
-  2: [routes.upload],
-  3: [routes.verify],
-};
+function CheckSeal() {
+  return <g className={styles.seal}>
+    <circle className={styles.sealOuter} r={29} />
+    <circle className={styles.sealInner} r={22} />
+    <path className={styles.sealTick} d="M-9 0L-3 6L10 -8" />
+  </g>;
+}
 
-// The part each step is about; on small screens only its label is shown.
-const focus = ["database", "folder", "bucket", "container"];
-
-const usage: Record<string, number[]> = {
-  database: [0, 1],
-  tunnel: [0, 1],
-  tool: [0, 1],
-  gzip: [1],
-  folder: [1, 2, 3],
-  bucket: [2],
-  container: [3],
+const paths = {
+  data: "M169 242L217 269Q227 275 237 269L295 236L350 204",
+  upload: "M350 204L479 130Q490 124 490 111L490 35",
+  restore: "M350 204L389 226Q400 232 411 226L446 206Q457 200 468 206L555 256",
 };
 
 function useReducedMotion() {
@@ -94,93 +60,109 @@ function useReducedMotion() {
   return reduced;
 }
 
-export function BackupFigure({ active }: { active: number }) {
+export function BackupFigure({ active, animationKey, hostLabel, artifactLabel }: {
+  active: number;
+  animationKey: string;
+  hostLabel: string;
+  artifactLabel: string;
+}) {
   const reduced = useReducedMotion();
-  const state = (name: string) => {
-    const stages = usage[name];
-    if (stages.includes(active)) return "on";
-    return stages[0] < active ? "past" : "off";
-  };
-  const flow = (stage: number) => (active === stage ? "on" : stage < active ? "past" : "off");
-  const at = (stage: number) => (active === stage ? "on" : "off");
+  const id = useId().replace(/:/g, "");
+  const paint = (name: string) => `url(#${id}-${name})`;
 
-  return (
-    <svg className={styles.svg} viewBox="-345 -185 675 495" data-stage={active} aria-hidden="true">
-      <polygon className={styles.ground} points={pts(P(-15, -15), P(260, -15), P(260, 235), P(-15, 235))} transform="translate(0 24)" />
-      <g className={styles.part} data-state={state("bucket")} data-focus={focus[active] === "bucket" || undefined}>
-        <Cylinder x={192} y={-80} z={150} r={34} h={46} bands={1} />
-        <text className={styles.label} data-label="bucket" x={P(192, -80, 150)[0]} y={P(192, -80, 150)[1] + 40} textAnchor="middle">s3://bucket</text>
-      </g>
+  return <div className={styles.sceneWorld}><svg className={styles.svg} viewBox="0 -50 720 495" data-stage={active} aria-hidden="true" style={{
+    "--metal-top": paint("top"), "--metal-left": paint("left"), "--metal-right": paint("right"),
+    "--blue-top": paint("blueTop"), "--blue-left": paint("blueLeft"), "--blue-right": paint("blueRight"),
+    "--cylinder": paint("cylinder"), "--blue-cylinder": paint("blueCylinder"),
+  } as CSSProperties}>
+    <defs>
+      <linearGradient id={`${id}-top`} x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff" /><stop offset="1" stopColor="#e9f0f8" /></linearGradient>
+      <linearGradient id={`${id}-left`} x1="0" y1="0" x2="1" y2="1"><stop stopColor="#eef3f9" /><stop offset="1" stopColor="#d3deeb" /></linearGradient>
+      <linearGradient id={`${id}-right`} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#bdcddd" /><stop offset="1" stopColor="#e5ecf4" /></linearGradient>
+      <linearGradient id={`${id}-cylinder`}><stop stopColor="#c7d5e5" /><stop offset=".28" stopColor="#f7faff" /><stop offset=".62" stopColor="#e9f0f9" /><stop offset="1" stopColor="#aebfd3" /></linearGradient>
+      <linearGradient id={`${id}-blueTop`} x1="0" y1="0" x2="1" y2="1"><stop className={styles.blueLightStop} /><stop offset="1" className={styles.blueStop} /></linearGradient>
+      <linearGradient id={`${id}-blueLeft`} x1="0" y1="0" x2="1" y2="1"><stop className={styles.blueStop} /><stop offset="1" className={styles.blueDarkStop} /></linearGradient>
+      <linearGradient id={`${id}-blueRight`} x1="0" y1="0" x2="0" y2="1"><stop className={styles.blueDarkStop} /><stop offset="1" className={styles.blueStop} /></linearGradient>
+      <linearGradient id={`${id}-blueCylinder`}><stop className={styles.blueDarkStop} /><stop offset=".35" className={styles.blueLightStop} /><stop offset="1" className={styles.blueStop} /></linearGradient>
+    </defs>
 
-      <g className={styles.base}>
-        <Box x={0} y={0} w={240} d={220} h={12} />
-        <text className={styles.label} x={P(150, 220, 0)[0]} y={P(150, 220, 0)[1] + 30} textAnchor="middle">your server · velld</text>
-      </g>
+    <ellipse className={styles.worldShadow} cx={348} cy={337} rx={275} ry={54} />
+    <path className={styles.groundLine} d="M64 291L346 128L656 307M143 337L428 173M225 385L510 220" />
 
-      <path className={styles.flow} data-state={flow(1)} d={routes.dump} />
-      <path className={styles.flow} data-state={flow(1)} d={routes.write} />
-      <path className={styles.flow} data-state={flow(3)} d={routes.verify} />
+    {/* Connections are behind the objects, never drawn through a stored copy. */}
+    {Object.entries(paths).map(([name, d]) => <g key={name} className={styles.route} data-active={name === "data" ? active < 2 : name === "upload" ? active === 2 : active === 3}>
+      <path className={styles.routeBed} d={d} />
+      <path className={styles.routeRail} d={d} />
+      <path className={`${styles.routeSignal} ${styles.sceneMotion}`} d={d} />
+    </g>)}
 
-      <g className={styles.part} data-state={state("folder")} data-focus={focus[active] === "folder" || undefined}>
-        <Box x={160} y={25} z={12} w={66} d={60} h={8} />
-        <Box x={170} y={35} z={20} w={46} d={40} h={4} />
-        <Box x={170} y={35} z={26} w={46} d={40} h={4} />
-        <g className={styles.file} data-purge={active === 2 ? "on" : "off"}>
-          <Box x={170} y={35} z={32} w={46} d={40} h={4} />
-        </g>
-      </g>
+    {/* The remote vault sits behind the server. Its archive never replaces the local one. */}
+    <g className={styles.vault} data-active={active === 2} data-filled={active >= 2}>
+      <g transform="translate(490 148)"><Slab w={90} d={49} h={13} /></g>
+      <path className={styles.vaultLeft} d="M412 115L490 160V88L412 43Z" />
+      <path className={styles.vaultRight} d="M490 160L568 115V43L490 88Z" />
+      <path className={styles.vaultRim} d="M412 43L490 -2L568 43L490 88Z" />
+      <path className={styles.vaultInside} d="M428 43L490 7L552 43L490 79Z" />
+      <path className={styles.vaultSlot} d="M505 119L549 94M505 127L549 102M505 135L535 118" />
+      {active < 2 ? <g transform="translate(490 43)"><Slab w={78} d={43} h={9} /></g> : <g key={animationKey}>
+        <path className={`${styles.slabLeft} ${styles.lidLeft} ${styles.sceneMotion}`} d="M412 43L412 -3L406 -6L406 40Z" />
+        <path className={`${styles.slabRight} ${styles.lidRight} ${styles.sceneMotion}`} d="M412 -3L490 -46L484 -49L406 -6Z" />
+        <path className={`${styles.slabTop} ${styles.lidTop} ${styles.sceneMotion}`} d="M412 43L490 0L490 -46L412 -3Z" />
+      </g>}
+      {active >= 2 && <g transform="translate(490 35)"><g key={animationKey} className={active === 2 ? `${styles.remoteCopy} ${styles.sceneMotion}` : undefined}><Cartridge /></g></g>}
+    </g>
 
-      <g className={styles.part} data-state={state("gzip")} data-focus={focus[active] === "gzip" || undefined}>
-        <Box x={110} y={90} z={12} w={40} d={40} h={26} />
-        <text className={styles.face} x={P(130, 130, 22)[0]} y={P(130, 130, 22)[1] + 4} textAnchor="middle">gzip</text>
-      </g>
+    <g className={styles.source} data-active={active < 2}>
+      <g transform="translate(118 266)"><Slab w={83} d={45} h={14} /></g>
+      <g transform="translate(118 246)"><Database /></g>
+      <g transform="translate(118 154)"><g key={animationKey} className={`${styles.sourceCrown} ${styles.sceneMotion}`}>
+        <ellipse className={styles.sourceHalo} rx={58} ry={30} />
+        <ellipse className={styles.sourceDisk} rx={42} ry={21} />
+        <path className={styles.sourceData} d="M-19 -3L-2 6L20 -7M-19 4L-2 13L20 0" />
+      </g></g>
+    </g>
 
-      <g className={styles.part} data-state={state("tool")} data-focus={focus[active] === "tool" || undefined}>
-        <Box x={30} y={140} z={12} w={60} d={60} h={40} />
-        <path className={styles.detail} d={line(P(40, 200, 40), P(80, 200, 40))} />
-        <path className={styles.detail} d={line(P(40, 200, 32), P(66, 200, 32))} />
-        <text className={styles.face} x={P(60, 200, 24)[0]} y={P(60, 200, 24)[1] + 4} textAnchor="middle">dump</text>
-      </g>
+    {/* A machined server plinth holds the one local archive. */}
+    <g className={styles.server} data-active={active === 1}>
+      <g transform="translate(350 300)"><Slab w={130} d={71} h={12} /></g>
+      <g transform="translate(350 281)"><Slab w={119} d={65} h={16} /></g>
+      <g transform="translate(350 260)"><Slab w={119} d={65} h={18} /></g>
+      <path className={styles.serverSeam} d="M242 268L350 330L458 268" />
+      {[0, 1, 2, 3, 4, 5].map((i) => <path key={i} className={styles.serverVent} d={`M${372 + i * 12} ${315 - i * 7}v9`} />)}
+      <circle className={styles.serverLed} cx={262} cy={303} r={3} />
+      <circle className={styles.serverLedDim} cx={273} cy={309} r={3} />
+      <path className={styles.socket} d="M350 204L430 250L350 296L270 250Z" />
+      <g transform="translate(350 247)"><g key={animationKey} className={`${styles.archiveLayers} ${styles.sceneMotion}`}>
+        <Slab w={69} d={38} h={5} />
+        <g transform="translate(0 -12)" className={`${styles.layerMiddle} ${styles.sceneMotion}`}><Slab w={69} d={38} h={5} /></g>
+        <g transform="translate(0 -24)" className={`${styles.layerTop} ${styles.sceneMotion}`}><Slab w={69} d={38} h={5} /></g>
+      </g></g>
+      {active >= 1 && <g transform="translate(350 204)"><g key={animationKey} className={active === 1 ? `${styles.fileBirth} ${styles.sceneMotion}` : undefined}><Cartridge /></g></g>}
+    </g>
 
-      <g className={styles.part} data-state={state("tunnel")} data-focus={focus[active] === "tunnel" || undefined}>
-        <Box x={68} y={200} z={27} w={14} d={135} h={14} />
-      </g>
-      <path className={styles.flow} data-state={flow(0) === "on" || active === 1 ? "on" : flow(0)} d={routes.connect} />
+    {/* A visibly separate, disposable database — not the source database. */}
+    <g className={styles.restoreTarget} data-active={active === 3}>
+      <path className={styles.testBoundary} d="M461 353L555 299L649 353L555 407Z" />
+      <g transform="translate(555 353)"><Slab w={83} d={45} h={14} /></g>
+      <g transform="translate(555 335)"><Database /></g>
+      {active === 3 && <g key={animationKey}>
+        <g transform="translate(555 335)"><g className={`${styles.restored} ${styles.sceneMotion}`}><Database restored /></g></g>
+        <g transform="translate(595 220)"><g className={`${styles.restoreSeal} ${styles.sceneMotion}`}><CheckSeal /></g></g>
+      </g>}
+    </g>
 
-      <g className={styles.part} data-state={state("database")} data-focus={focus[active] === "database" || undefined}>
-        <Box x={30} y={320} w={90} d={90} h={10} />
-        <Cylinder x={75} y={365} z={10} r={30} h={56} bands={2} />
-        <text className={styles.label} data-label="database" x={P(75, 365, 0)[0]} y={P(120, 410, 0)[1] + 28} textAnchor="middle">database host</text>
-      </g>
-
-      <g className={styles.part} data-state={state("container")} data-focus={focus[active] === "container" || undefined}>
-        <Box x={320} y={60} w={100} d={100} h={8} />
-        <g className={styles.ephemeral}>
-          <Box x={335} y={75} z={8} w={70} d={70} h={50} />
-        </g>
-        {[90, 105, 120, 135].map((y) => (
-          <path key={y} className={styles.detail} d={line(P(405, y, 14), P(405, y, 52))} />
-        ))}
-        <Cylinder x={370} y={110} z={58} r={16} h={20} bands={1} />
-        <text className={styles.label} x={P(420, 160, 0)[0] + 4} y={P(420, 160, 0)[1] + 22} textAnchor="middle">throwaway container</text>
-      </g>
-
-      <path className={styles.flow} data-state={flow(2)} d={routes.upload} />
-
-      <g className={styles.overlay} data-state={at(1)} data-tag="file">
-        <Tag at={[P(226, 85, 0)[0] + 40, P(226, 85, 0)[1] + 34]} text="backup file" />
-      </g>
-      <g className={styles.overlay} data-state={at(3)} data-tag="check">
-        <Tag at={[P(370, 110, 78)[0] - 10, P(370, 110, 78)[1] - 40]} text="tables ✓  rows ✓" tone="ok" />
-      </g>
-
-      {!reduced && packets[active]?.map((d) =>
-        [0, 1, 2].map((i) => (
-          <circle key={active + "-" + i} className={styles.packet} r={2.6}>
-            <animateMotion dur="2.4s" begin={i * 0.8 + "s"} repeatCount="indefinite" path={d} />
-          </circle>
-        )),
-      )}
-    </svg>
-  );
+    {!reduced && <g key={animationKey}>
+      {active < 2 ? [0, 1, 2].map((index) => <g key={index} className={`${styles.dataStream} ${styles.sceneMotion}`} style={{ offsetPath: `path("${paths.data}")`, animationDelay: `${index * .65}s` }}>
+        <path className={styles.dataTile} d="M-10 -6L0 -12L10 -6L0 0Z" />
+        <path className={styles.dataTileSide} d="M-10 -6L0 0L10 -6V1L0 7L-10 1Z" />
+      </g>) : <g className={`${styles.journeyPacket} ${styles.sceneMotion}`} style={{ offsetPath: `path("${active === 2 ? paths.upload : paths.restore}")` }}><Cartridge /></g>}
+    </g>}
+    {/* Labels stay outside the moving object's silhouette, even at phone scale. */}
+    <text className={styles.objectLabel} x={118} y={350} textAnchor="middle">{hostLabel === "database host" ? "Database" : hostLabel}</text>
+    <text className={styles.objectLabel} x={640} y={105} textAnchor="middle">Off-site copy</text>
+    <text className={styles.objectLabel} x={555} y={436} textAnchor="middle">Test restore</text>
+    <text className={styles.objectLabel} x={350} y={404} textAnchor="middle">Your server</text>
+  </svg><div className={styles.archiveIdentity} data-visible={active >= 1} aria-hidden={active < 1}>
+    <span><i aria-hidden="true" /><code>{artifactLabel}</code></span>
+  </div></div>;
 }
