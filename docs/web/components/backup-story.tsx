@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Pause, Play, RotateCcw } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { BackupFigure } from "./backup-figure";
 import styles from "./backup-story.module.css";
 
 const stages = ["Connect", "Dump", "Upload", "Verify"];
-const stageDuration = 4200;
+// Let the verified result settle before the next backup begins.
+const stageDurations = [4200, 4200, 4200, 6000];
 
 // Illustrates the real engine-specific paths; no backup operations are run here.
 const engines = {
@@ -46,95 +47,93 @@ type BackupEngine = keyof typeof engines;
 
 export function BackupStory({ engine = "all" }: { engine?: BackupEngine }) {
   const [active, setActive] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [started, setStarted] = useState(false);
-  const [finished, setFinished] = useState(false);
-  const remaining = useRef(stageDuration);
-  const startedAt = useRef(0);
+  const [reducedMotion, setReducedMotion] = useState(true);
+  const [visible, setVisible] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [staticFrame, setStaticFrame] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const animationKey = `${active}-${revision}`;
+  const clock = useRef({ key: animationKey, remaining: stageDurations[active] });
+  const motionHintId = useId();
+  const playing = !reducedMotion && visible && !paused;
   const profile = engines[engine];
   const stageNames = engine === "d1" ? ["Connect", "Export", "Upload", "Verify"] : stages;
   const stageTitles = ["Start with your data.", engine === "d1" ? "Export your SQL." : "Make the backup file.", "Keep a second copy.", "Try the restore."];
   const descriptions = [profile.connect, profile.dump, `${profile.artifact} stays on your server. An optional copy goes to S3 or R2.`, profile.verify];
-  const playbackLabel = playing ? "Pause walkthrough" : finished ? "Replay walkthrough" : started ? "Continue walkthrough" : "Play walkthrough";
-  const PlaybackIcon = playing ? Pause : finished ? RotateCcw : Play;
-
-  const pausePlayback = useCallback(() => {
-    if (!playing) return;
-    remaining.current = Math.max(0, remaining.current - (performance.now() - startedAt.current));
-    setPlaying(false);
-  }, [playing]);
 
   useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => {
+      setReducedMotion(query.matches);
+      setStaticFrame(false);
+      setRevision((value) => value + 1);
+    };
+    const updateVisibility = () => setVisible(!document.hidden);
+    updatePreference();
+    updateVisibility();
+    query.addEventListener("change", updatePreference);
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => {
+      query.removeEventListener("change", updatePreference);
+      document.removeEventListener("visibilitychange", updateVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (clock.current.key !== animationKey) {
+      clock.current = { key: animationKey, remaining: stageDurations[active] };
+    }
     if (!playing) return;
-    startedAt.current = performance.now();
+    const startedAt = performance.now();
     const timer = window.setTimeout(() => {
-      remaining.current = stageDuration;
-      if (active === stages.length - 1) {
-        setPlaying(false);
-        setFinished(true);
-      } else {
-        setActive((step) => step + 1);
-      }
-    }, remaining.current);
-    return () => window.clearTimeout(timer);
-  }, [active, playing]);
+      setActive((step) => (step + 1) % stages.length);
+    }, clock.current.remaining);
+    return () => {
+      window.clearTimeout(timer);
+      clock.current.remaining = Math.max(0, clock.current.remaining - (performance.now() - startedAt));
+    };
+  }, [active, animationKey, playing]);
 
-  useEffect(() => {
-    const pauseWhenHidden = () => { if (document.hidden) pausePlayback(); };
-    document.addEventListener("visibilitychange", pauseWhenHidden);
-    return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
-  }, [pausePlayback]);
-
-  function togglePlayback() {
-    if (playing) {
-      pausePlayback();
-      return;
+  function togglePause() {
+    if (paused && staticFrame) {
+      setStaticFrame(false);
+      setRevision((value) => value + 1);
     }
-    if (finished) {
-      remaining.current = stageDuration;
-      setActive(0);
-      setFinished(false);
-    }
-    setStarted(true);
-    setPlaying((value) => !value);
+    setPaused((value) => !value);
   }
 
   function selectStep(index: number) {
-    remaining.current = stageDuration;
-    setPlaying(false);
-    setStarted(false);
-    setFinished(false);
     setActive(index);
+    setStaticFrame(paused);
+    setRevision((value) => value + 1);
   }
 
   return (
-    <section id="backup-walkthrough" className={styles.story} data-playing={playing} data-complete={finished} data-manual={!started} aria-label="How backups work" onKeyDown={(event) => { if (event.key === "Escape") pausePlayback(); }}>
+    <section id="backup-walkthrough" className={styles.story} data-playing={playing} data-static={reducedMotion || staticFrame} aria-label="How backups work" onKeyDown={(event) => { if (event.key === "Escape" && !reducedMotion) setPaused(true); }}>
       <figure id="backup-flow" className={styles.drawing} aria-label={`${profile.host} backup flow highlighting step ${active + 1}: ${stageNames[active]}`}>
-        <figcaption className={styles.sceneCaption} role="status">
+        <figcaption className={styles.sceneCaption}>
           <span className={styles.sceneIndex}>0{active + 1} / 04</span>
           <h2>{stageTitles[active]}</h2>
-          <p>{descriptions[active]}{finished && <span className="sr-only"> Walkthrough complete.</span>}</p>
+          <p>{descriptions[active]}</p>
         </figcaption>
-        <BackupFigure active={active} animationKey={`${active}-${started}`} hostLabel={profile.host} artifactLabel={profile.artifact} />
-      </figure>
-      <div className={styles.transport}>
-        <button type="button" className={styles.playback} onClick={togglePlayback} aria-controls="backup-flow" aria-label={playbackLabel} title={playbackLabel}>
-          <PlaybackIcon size={17} aria-hidden="true" />
-        </button>
-        <div className={styles.chapters}>
-          <input className={styles.scrubber} style={{ backgroundImage: `linear-gradient(to right, var(--accent) ${active / 3 * 100}%, #dce3eb ${active / 3 * 100}%)` }} type="range" min={0} max={3} step={1} value={active} onChange={(event) => selectStep(Number(event.target.value))} aria-label="Backup walkthrough stage" aria-valuetext={`${active + 1} of 4: ${stageNames[active]}`} aria-controls="backup-flow" />
-          <ol className={styles.steps} aria-label="Explore the backup flow">
-            {stageNames.map((stage, index) => (
-              <li key={stage}>
-                <button type="button" className={styles.step} aria-pressed={active === index} aria-controls="backup-flow" onClick={() => selectStep(index)}>
-                  <span className={styles.stepNumber} aria-hidden="true">{started && (index < active || finished) ? <Check size={11} /> : `0${index + 1}`}</span>
-                  <span>{stage}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
+        <div className={styles.scene}>
+          <BackupFigure active={active} animationKey={animationKey} hostLabel={profile.host} artifactLabel={profile.artifact} motionEnabled={!reducedMotion && !staticFrame} />
+          {!reducedMotion && <button type="button" className={styles.motionToggle} aria-label={paused ? "Resume backup animation" : "Pause backup animation"} aria-describedby={motionHintId} aria-controls="backup-flow" data-label={paused ? "Resume animation" : "Pause animation"} onClick={togglePause} />}
         </div>
-        <span className={styles.playbackHint}>{playing ? "Playing" : finished ? "Replay" : started ? "Paused" : "Play the journey"}</span>
+      </figure>
+      {!reducedMotion && <span id={motionHintId} className="sr-only">Click or tap the illustration, or press Enter or Space while it is focused, to pause or resume. Escape pauses the animation.</span>}
+      <div className={styles.timeline}>
+        <input className={styles.scrubber} style={{ backgroundImage: `linear-gradient(to right, var(--accent) ${active / 3 * 100}%, #dce3eb ${active / 3 * 100}%)` }} type="range" min={0} max={3} step={1} value={active} onChange={(event) => selectStep(Number(event.target.value))} aria-label="Backup walkthrough stage" aria-valuetext={`${active + 1} of 4: ${stageNames[active]}`} aria-controls="backup-flow" />
+        <ol className={styles.steps} aria-label="Explore the backup flow">
+          {stageNames.map((stage, index) => (
+            <li key={stage}>
+              <button type="button" className={styles.step} aria-pressed={active === index} aria-controls="backup-flow" onClick={() => selectStep(index)}>
+                <span className={styles.stepNumber} aria-hidden="true">{index < active ? <Check size={11} /> : `0${index + 1}`}</span>
+                <span>{stage}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
       </div>
     </section>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 import styles from "./backup-story.module.css";
 
 // A small physical world, rather than a diagram of every implementation detail.
@@ -48,25 +48,13 @@ const paths = {
   restore: "M350 204L389 226Q400 232 411 226L446 206Q457 200 468 206L555 256",
 };
 
-function useReducedMotion() {
-  const [reduced, setReduced] = useState(true);
-  useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
-
-export function BackupFigure({ active, animationKey, hostLabel, artifactLabel }: {
+export function BackupFigure({ active, animationKey, hostLabel, artifactLabel, motionEnabled }: {
   active: number;
   animationKey: string;
   hostLabel: string;
   artifactLabel: string;
+  motionEnabled: boolean;
 }) {
-  const reduced = useReducedMotion();
   const id = useId().replace(/:/g, "");
   const paint = (name: string) => `url(#${id}-${name})`;
 
@@ -151,7 +139,7 @@ export function BackupFigure({ active, animationKey, hostLabel, artifactLabel }:
       </g>}
     </g>
 
-    {!reduced && <g key={animationKey}>
+    {motionEnabled && <g key={animationKey}>
       {active < 2 ? [0, 1, 2].map((index) => <g key={index} className={`${styles.dataStream} ${styles.sceneMotion}`} style={{ offsetPath: `path("${paths.data}")`, animationDelay: `${index * .65}s` }}>
         <path className={styles.dataTile} d="M-10 -6L0 -12L10 -6L0 0Z" />
         <path className={styles.dataTileSide} d="M-10 -6L0 0L10 -6V1L0 7L-10 1Z" />
