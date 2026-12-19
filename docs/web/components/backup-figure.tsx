@@ -114,9 +114,10 @@ export function BackupFigure({ active, animationKey, hostLabel, artifactLabel, m
     <g className={styles.server} data-active={active === 1}>
       <g transform="translate(350 300)"><Slab w={130} d={71} h={12} /></g>
       <g transform="translate(350 281)"><Slab w={119} d={65} h={16} /></g>
-      <g transform="translate(350 260)"><Slab w={119} d={65} h={18} /></g>
+      <g transform="translate(350 260)"><Slab w={119} d={65} h={38} /></g>
       <path className={styles.serverSeam} d="M242 268L350 330L458 268" />
-      {[0, 1, 2, 3, 4, 5].map((i) => <path key={i} className={styles.serverVent} d={`M${372 + i * 12} ${315 - i * 7}v9`} />)}
+      <text className={styles.serverWordmark} transform="matrix(1 0.546 0 1 280 317)">velld</text>
+      {[0, 1, 2, 3, 4, 5].map((i) => <path key={i} className={styles.serverVent} d={`M${372 + i * 12} ${333 - i * 7}v9`} />)}
       <circle className={styles.serverLed} cx={262} cy={303} r={3} />
       <circle className={styles.serverLedDim} cx={273} cy={309} r={3} />
       <path className={styles.socket} d="M350 204L430 250L350 296L270 250Z" />

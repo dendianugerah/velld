@@ -58,6 +58,7 @@
 .vaultInside { fill: #c3d0e2; stroke: #8fa6c2; }
 .vaultSlot { fill: none; stroke: #829ab7; }
 .serverSeam { fill: none; stroke: #879fbb; }
+.serverWordmark { fill: #344456; stroke: #f7faff; stroke-width: .5; paint-order: stroke fill; font-family: inherit; font-size: 30px; font-weight: 750; letter-spacing: -1.86px; }
 .serverVent { fill: none; stroke: #718dae; }
 .serverLed { fill: var(--accent); stroke: #fff; }
 .serverLedDim { fill: #a4b8d0; stroke: #e9eff7; }
