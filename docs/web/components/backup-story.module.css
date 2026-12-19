@@ -1,11 +1,11 @@
 .story {
   position: relative;
   width: min(100%, 840px);
-  margin: 24px auto 0;
+  margin: 20px auto 0;
   --accent: var(--brand, oklch(57.72% 0.2324 260));
 }
-.drawing { position: relative; width: min(100%, 720px); margin: 0 auto; text-align: left; }
-.sceneCaption { position: absolute; z-index: 1; top: 8px; left: 8px; width: 250px; pointer-events: none; }
+.drawing { position: relative; width: min(100%, 640px); margin: 0 auto; text-align: left; }
+.sceneCaption { position: absolute; z-index: 1; top: 8px; left: 8px; width: 230px; pointer-events: none; }
 .sceneIndex { font-family: var(--font-mono, ui-monospace, monospace); font-size: .625rem; letter-spacing: .08em; color: #738296; }
 .sceneCaption h2 { margin: 10px 0 8px; color: #25313e; font-size: 1.25rem; line-height: 1.25; font-weight: 550; letter-spacing: -.04em; text-wrap: balance; }
 .sceneCaption p { margin: 0; color: #65768a; font-size: .75rem; line-height: 1.65; text-wrap: pretty; }
@@ -15,12 +15,12 @@
 .story .motionToggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
 .motionToggle:focus-visible::after { content: attr(data-label); position: absolute; right: 10px; bottom: 10px; padding: 6px 10px; border: 1px solid #d5dfea; border-radius: 7px; background: #fff; color: #344456; font-size: .75rem; }
 .svg { display: block; width: 100%; height: auto; overflow: visible; }
-.archiveIdentity { display: flex; justify-content: center; min-height: 36px; margin-top: 4px; visibility: hidden; }
+.archiveIdentity { display: flex; justify-content: center; min-height: 32px; margin-top: 4px; visibility: hidden; }
 .archiveIdentity[data-visible="true"] { visibility: visible; }
 .archiveIdentity > span { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border: 1px solid #dae3ee; border-radius: 7px; background: #fff; color: #40546e; box-shadow: 0 2px 4px #213d5a05; }
 .archiveIdentity i { width: 6px; height: 6px; border-radius: 2px; background: var(--accent); }
 .archiveIdentity code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .75rem; }
-.timeline { width: min(100%, 660px); margin: 18px auto 0; padding: 16px 0; border-top: 1px solid #e0e7ef; }
+.timeline { width: min(100%, 600px); margin: 12px auto 0; padding: 12px 0; border-top: 1px solid #e0e7ef; }
 .scrubber { display: block; appearance: none; -webkit-appearance: none; width: 75%; height: 24px; margin: 0 12.5%; padding: 0; border: 0; border-radius: 10px; background: linear-gradient(#ccd7e4, #ccd7e4) center / 100% 3px no-repeat; cursor: ew-resize; }
 .scrubber::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 13px; height: 13px; border: 3px solid #fff; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--accent) 50%, #fff), 0 2px 4px #1c365124; }
 .scrubber::-moz-range-thumb { width: 8px; height: 8px; border: 3px solid #fff; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -130,15 +130,15 @@
 @keyframes restore-data { 0%, 72% { opacity: 0; transform: scaleY(.1); } 87%, 100% { opacity: 1; transform: none; } }
 @keyframes restore-seal { 0%, 89% { opacity: 0; transform: scale(.4); } 97% { opacity: 1; transform: scale(1.08); } 100% { opacity: 1; transform: scale(1); } }
 @media (max-width: 600px) {
-  .story { margin-top: 24px; }
-  .sceneCaption { position: relative; top: auto; left: auto; width: 100%; min-height: 102px; padding-inline: 8px; text-align: center; }
+  .story { margin-top: 28px; }
+  .sceneCaption { position: relative; top: auto; left: auto; width: 100%; min-height: 120px; padding-inline: 8px; text-align: center; }
   .sceneIndex { font-size: .5625rem; }
   .sceneCaption h2 { margin: 7px 0; font-size: 1.125rem; }
   .sceneCaption p { max-width: 310px; margin-inline: auto; font-size: .75rem; }
   .objectLabel { font-size: 22px; }
   .archiveIdentity { min-height: 30px; margin-top: 8px; }
   .archiveIdentity > span { padding-block: 4px; }
-  .timeline { margin-top: 14px; padding: 14px 0 0; }
+  .timeline { margin-top: 12px; padding: 12px 0 0; }
   .scrubber { height: 40px; }
   .story .step { flex-direction: column; min-height: 49px; gap: 1px; font-size: .6875rem; }
 }

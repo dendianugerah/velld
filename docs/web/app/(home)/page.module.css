@@ -58,32 +58,39 @@
   isolation: isolate;
   max-width: 1360px;
   margin-inline: auto;
-  padding: 44px 32px 24px;
+  padding: 32px 32px 40px;
   text-align: center;
 }
 .title {
   margin: 0;
-  font-size: clamp(2.5rem, 5.2vw, 4.25rem);
+  font-size: clamp(2.5rem, 5.2vw, 4rem);
   font-weight: 600;
-  line-height: 1.28;
+  line-height: 1.22;
   letter-spacing: -.065em;
 }
 .description {
-  margin: 20px auto 0;
+  margin: 18px auto 0;
   color: #5f676b;
   font-size: 1rem;
   line-height: 1.6;
 }
 .pageDither {
+  position: absolute;
+  inset: 0;
   z-index: -1;
+  pointer-events: none;
   width: min(100%, 1360px);
   margin-inline: auto;
-  max-height: 300px;
-  opacity: 0.08;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(#000, transparent);
+  max-height: clamp(240px, 25vw, 340px);
+  opacity: 0.36;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(transparent, #000 16%, #000 42%, transparent 85%);
   -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(#000, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent), linear-gradient(transparent, #000 16%, #000 42%, transparent 85%);
   mask-composite: intersect;
+}
+.pageDither:has(> [data-state="fallback"]) {
+  /* CSS dots cover less area than the shader; retain their native contrast. */
+  opacity: 1;
 }
 .wordChip {
   position: relative;
@@ -200,9 +207,9 @@
 @media (max-width: 600px) {
   .header { width: calc(100% - 40px); }
   .navigation { min-height: 72px; gap: 20px; font-size: .75rem; }
-  .hero { padding: 48px 20px 24px; }
-  .title { font-size: clamp(1.5rem, 7.8vw, 2.8rem); letter-spacing: -.06em; line-height: 1.4; }
-  .description { font-size: .875rem; margin-top: 20px; }
+  .hero { padding: 32px 20px; }
+  .title { font-size: clamp(1.5rem, 7.8vw, 2.8rem); letter-spacing: -.06em; line-height: 1.35; }
+  .description { font-size: .875rem; margin-top: 16px; }
   .pageDither { max-height: 220px; }
   .wordChip::after {
     content: "";

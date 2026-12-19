@@ -53,15 +53,17 @@ export default function HomePage() {
 
       <main id="main" tabIndex={-1} className="relative isolate">
         <section className={styles.hero} aria-labelledby="hero-title">
-          <Dither
-            className={styles.pageDither}
-            pattern="clouds"
-            colors="oklch(0.5772 0.2324 260)"
-            intensity={0.28}
-            speed={0.15}
-            dotSize={2}
-            interactive
-          />
+          {/* Keep the page fade independent of the renderer's fallback styles. */}
+          <div className={styles.pageDither} aria-hidden="true">
+            <Dither
+              pattern="clouds"
+              colors="oklch(0.5772 0.2324 260)"
+              intensity={0.6}
+              speed={0.15}
+              dotSize={2}
+              interactive
+            />
+          </div>
           <h1 id="hero-title" className={styles.title}>
             <span className="block">
               Back up{" "}
