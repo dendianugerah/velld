@@ -13,36 +13,128 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  API_IMAGE_NAME: ${{ github.repository }}/api
-  WEB_IMAGE_NAME: ${{ github.repository }}/web
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+
+permissions:
+  contents: read
 
 jobs:
-  build-and-push-api:
+  api-checks:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/go-test.yml
+
+  web-checks:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/web-check.yml
+
+  image-smoke:
+    name: Image / ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            context: ./apps/api
+            file: ./apps/api/Dockerfile
+            port: 8080
+            path: /health
+            tools: pg_dump pg_restore psql pg_basebackup mariadb mariadb-dump mysql mysqldump mysqlbinlog mongodump mongorestore
+          - name: api-postgres
+            context: ./apps/api
+            file: ./apps/api/Dockerfile.postgres
+            port: 8080
+            path: /health
+            tools: pg_dump pg_restore psql pg_basebackup
+          - name: api-mysql
+            context: ./apps/api
+            file: ./apps/api/Dockerfile.mysql
+            port: 8080
+            path: /health
+            tools: mariadb mariadb-dump mysql mysqldump mysqlbinlog
+          - name: api-mongo
+            context: ./apps/api
+            file: ./apps/api/Dockerfile.mongo
+            port: 8080
+            path: /health
+            tools: mongodump mongorestore
+          - name: web
+            context: .
+            file: ./apps/web/Dockerfile
+            port: 3000
+            path: /
+            tools: ''
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          load: true
+          tags: velld-smoke:${{ matrix.name }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Check bundled database tools
+        if: matrix.tools != ''
+        env:
+          IMAGE: velld-smoke:${{ matrix.name }}
+          TOOLS: ${{ matrix.tools }}
+        run: |
+          docker run --rm --entrypoint sh -e TOOLS "$IMAGE" -c \
+            'for tool in $TOOLS; do command -v "$tool" >/dev/null || { echo "missing $tool"; exit 1; }; "$tool" --version; done'
+      - name: Start with synthetic settings
+        env:
+          IMAGE: velld-smoke:${{ matrix.name }}
+          PORT: ${{ matrix.port }}
+          HEALTH_PATH: ${{ matrix.path }}
+        run: |
+          docker run -d --name velld-smoke -p "127.0.0.1:$PORT:$PORT" \
+            -e JWT_SECRET="$(openssl rand -hex 32)" \
+            -e ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e NEXT_PUBLIC_API_URL="http://127.0.0.1:8080" \
+            "$IMAGE"
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null "http://127.0.0.1:$PORT$HEALTH_PATH" && exit 0
+            sleep 2
+          done
+          docker logs velld-smoke
+          exit 1
+
+  publish:
+    name: Publish / ${{ matrix.image }}
+    needs: [api-checks, web-checks, image-smoke]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    
+    strategy:
+      matrix:
+        include:
+          - image: api
+            context: ./apps/api
+            file: ./apps/api/Dockerfile
+          - image: web
+            context: .
+            file: ./apps/web/Dockerfile
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata for API
+      - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.API_IMAGE_NAME }}
+          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -51,62 +143,62 @@ jobs:
             type=semver,pattern={{major}}
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push API image
-        uses: docker/build-push-action@v5
+      - name: Build and push image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
-          context: ./apps/api
-          file: ./apps/api/Dockerfile
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          provenance: ${{ github.event_name != 'pull_request' && 'mode=max' || 'false' }}
+          sbom: ${{ github.event_name != 'pull_request' }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
           platforms: linux/amd64,linux/arm64
 
-  build-and-push-web:
-    runs-on: ubuntu-latest
+  release-quickstart:
+    name: Release / prebuilt quick start
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
-      packages: write
-    
+      packages: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata for Web
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.WEB_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push Web image
-        uses: docker/build-push-action@v5
-        with:
-          context: ./apps/web
-          file: ./apps/web/Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          platforms: linux/amd64,linux/arm64
+      - name: Pin the prebuilt stack to this release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          printf 'services:\n  api:\n    image: %s/api:%s\n  web:\n    image: %s/web:%s\n' \
+            "$IMAGE_PREFIX" "$version" "$IMAGE_PREFIX" "$version" > "$RUNNER_TEMP/release.yml"
+          {
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "ENCRYPTION_KEY=$(openssl rand -hex 32)"
+            echo "NEXT_PUBLIC_API_URL=http://127.0.0.1:8080"
+          } > .env
+      - name: Start the quick start
+        run: docker compose -f docker-compose.prebuilt.yml -f "$RUNNER_TEMP/release.yml" up -d --quiet-pull
+      - name: Wait for API and dashboard
+        run: |
+          for url in http://127.0.0.1:8080/health http://127.0.0.1:3000/; do
+            ok=
+            for _ in $(seq 1 30); do
+              curl -fsS -o /dev/null "$url" && { ok=1; break; }
+              sleep 2
+            done
+            [ -n "$ok" ] || { docker compose -f docker-compose.prebuilt.yml -f "$RUNNER_TEMP/release.yml" logs; exit 1; }
+          done
+      - name: Check bundled database tools
+        run: |
+          docker compose -f docker-compose.prebuilt.yml -f "$RUNNER_TEMP/release.yml" exec -T api sh -c \
+            'for tool in pg_dump pg_restore psql mariadb-dump mysqlbinlog mongodump mongorestore; do "$tool" --version; done'
+      - name: Stop
+        if: always()
+        run: docker compose -f docker-compose.prebuilt.yml -f "$RUNNER_TEMP/release.yml" down -v

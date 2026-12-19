@@ -4,10 +4,6 @@ export interface Auth {
   password: string;
 }
 
-export interface AuthResponse extends Base<{ token: string }> {
-  token: string;
-}
-
 export interface Profile extends Base<{ username: string }> {
   username: string;
 }

@@ -1,0 +1,12 @@
+---
+title: Restore
+description: Load a completed backup into another database.
+---
+
+**Supported engines:** PostgreSQL, MySQL, MariaDB, MongoDB, and SQLite.
+
+1. Add a new, empty database of the same engine as a [connection](/docs/databases).
+2. Open the backup in **Backup history**, select **Restore**, and confirm the target.
+3. Check the restored data and test your application before switching over.
+
+Restore can replace data. If it fails, retry into a fresh target. For Cloudflare D1, use **Download** and import the SQL with Cloudflare’s tools.

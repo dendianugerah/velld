@@ -1,11 +1,26 @@
 let API_BASE: string | null = null;
 
 async function getConfig() {
-  if (!API_BASE) {
-    const { apiUrl } = await fetch('/api/config').then(res => res.json());
-    API_BASE = apiUrl;
+  if (API_BASE === null) {
+    const response = await fetch('/api/config');
+    if (!response.ok) throw new Error('Could not load the Velld API configuration.');
+    const config: unknown = await response.json().catch(() => null);
+    const apiUrl = isRecord(config) ? config.apiUrl : undefined;
+    try {
+      if (typeof apiUrl !== 'string') throw new TypeError();
+      const url = new URL(apiUrl);
+      if (!['http:', 'https:'].includes(url.protocol) ||
+          url.username || url.password || url.search || url.hash) throw new TypeError();
+      API_BASE = url.href.replace(/\/+$/, '');
+    } catch {
+      throw new Error('Set VELLD_API_URL to a valid HTTP or HTTPS API URL.');
+    }
   }
   return API_BASE;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export class ApiError extends Error {
@@ -17,14 +32,33 @@ export class ApiError extends Error {
 
 interface ExtendedRequestInit extends RequestInit {
   responseType?: 'json' | 'blob';
+  auth?: 'public' | 'session';
+}
+
+async function errorMessage(response: Response) {
+  const fallback = `API request failed (HTTP ${response.status}).`;
+  const body = await response.text().catch(() => '');
+  try {
+    const json: unknown = JSON.parse(body);
+    const values = isRecord(json) ? [json.error, json.message] : [json];
+    for (const value of values) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return fallback;
+  } catch {
+    const contentType = response.headers.get('content-type')?.toLowerCase();
+    return (!contentType || contentType.startsWith('text/plain')) && body.trim() && !body.trimStart().startsWith('<')
+      ? body.trim()
+      : fallback;
+  }
 }
 
 export async function apiRequest<T>(
   endpoint: string,
-  options: ExtendedRequestInit = {}
+  { auth = 'session', responseType, ...options }: ExtendedRequestInit = {}
 ): Promise<T> {
   const apiUrl = await getConfig();
-  const token = localStorage.getItem('token');
+  const token = auth === 'session' ? localStorage.getItem('token') : null;
   const headers = {
     'Content-Type': 'application/json',
     ...(token && { Authorization: `Bearer ${token}` }),
@@ -37,21 +71,22 @@ export async function apiRequest<T>(
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && token && localStorage.getItem('token') === token) {
       localStorage.removeItem('token');
       window.location.href = '/login';
     }
-    const error = await response.text();
-    throw new ApiError(response.status, error || `HTTP error! status: ${response.status}`);
+    throw new ApiError(response.status, await errorMessage(response));
   }
 
   if (response.status === 204) {
     return undefined as T;
   }
 
-  if (options.responseType === 'blob') {
+  if (responseType === 'blob') {
     return response.blob() as T;
   }
 
-  return response.json();
+  return response.json().catch(() => {
+    throw new Error('The API returned an invalid JSON response.');
+  });
 }

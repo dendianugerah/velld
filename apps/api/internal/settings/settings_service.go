@@ -1,8 +1,11 @@
 package settings
 
 import (
+	"fmt"
+	"log"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/dendianugerah/velld/internal/common"
 	"github.com/google/uuid"
@@ -42,6 +45,21 @@ func (s *SettingsService) GetUserSettingsInternal(userID uuid.UUID) (*UserSettin
 	}
 
 	s.applyDefaults(settings)
+
+	if settings.NotifyWebhook {
+		if settings.WebhookURL == nil || *settings.WebhookURL == "" {
+			settings.NotifyWebhook = false
+		} else if err := ValidateWebhookURL(*settings.WebhookURL); err != nil {
+			log.Printf("Webhook notification disabled for this operation: %v", err)
+			settings.NotifyWebhook = false
+		}
+	}
+	if settings.NotifyEmail {
+		if err := validateSMTPDestination(settings.SMTPHost, settings.SMTPPort); err != nil {
+			log.Printf("Email notification disabled for this operation: %v", err)
+			settings.NotifyEmail = false
+		}
+	}
 
 	return settings, nil
 }
@@ -89,9 +107,6 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 	envSMTPPass := os.Getenv("SMTP_PASSWORD") != ""
 	envSMTPFrom := os.Getenv("SMTP_FROM") != ""
 
-	if req.NotifyDashboard != nil {
-		settings.NotifyDashboard = *req.NotifyDashboard
-	}
 	if req.NotifyEmail != nil {
 		settings.NotifyEmail = *req.NotifyEmail
 	}
@@ -101,6 +116,11 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 	if req.WebhookURL != nil {
 		settings.WebhookURL = req.WebhookURL
 	}
+	if req.WebhookURL != nil && *req.WebhookURL != "" {
+		if err := ValidateWebhookURL(*req.WebhookURL); err != nil {
+			return nil, err
+		}
+	}
 	if req.Email != nil && !envSMTPFrom {
 		settings.Email = req.Email
 	}
@@ -109,6 +129,13 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 	}
 	if req.SMTPPort != nil && !envSMTPPort {
 		settings.SMTPPort = req.SMTPPort
+	}
+	if req.SMTPHost != nil || req.SMTPPort != nil {
+		effective := *settings
+		s.applyDefaults(&effective)
+		if err := validateSMTPDestination(effective.SMTPHost, effective.SMTPPort); err != nil {
+			return nil, err
+		}
 	}
 	if req.SMTPUsername != nil && !envSMTPUser {
 		settings.SMTPUsername = req.SMTPUsername
@@ -122,11 +149,44 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 		settings.SMTPPassword = &encryptedPass
 	}
 
-	// Update S3 settings
+	if err := s.applyStorageSettings(settings, req); err != nil {
+		return nil, err
+	}
+
+	if err := s.repo.UpdateUserSettings(settings); err != nil {
+		return nil, err
+	}
+
+	// Remove sensitive data before returning
+	settings.SMTPPassword = nil
+	settings.S3SecretKey = nil
+	return settings, nil
+}
+
+func (s *SettingsService) applyStorageSettings(settings *UserSettings, req *UpdateSettingsRequest) error {
 	if req.S3Enabled != nil {
 		settings.S3Enabled = *req.S3Enabled
 	}
+	if req.S3Provider != nil {
+		if *req.S3Provider != "s3" && *req.S3Provider != "r2" {
+			return fmt.Errorf("%w: choose S3 or Cloudflare R2", errInvalidStorageSettings)
+		}
+		settings.S3Provider = *req.S3Provider
+	}
+	if req.R2AccountID != nil {
+		accountID := strings.TrimSpace(*req.R2AccountID)
+		settings.R2AccountID = &accountID
+	}
+	if (req.S3Provider != nil || req.R2AccountID != nil) && settings.S3Provider == "r2" &&
+		(settings.R2AccountID == nil || !r2AccountIDPattern.MatchString(*settings.R2AccountID)) {
+		return fmt.Errorf("%w: enter a 32-character hexadecimal Cloudflare account ID", errInvalidStorageSettings)
+	}
 	if req.S3Endpoint != nil {
+		if *req.S3Endpoint != "" && settings.S3Provider != "r2" {
+			if err := validateStorageEndpoint(*req.S3Endpoint); err != nil {
+				return fmt.Errorf("%w: invalid S3 endpoint: %v", errInvalidStorageSettings, err)
+			}
+		}
 		settings.S3Endpoint = req.S3Endpoint
 	}
 	if req.S3Region != nil {
@@ -142,7 +202,7 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 		// Encrypt S3 secret key before storing
 		encryptedKey, err := s.cryptoService.Encrypt(*req.S3SecretKey)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		settings.S3SecretKey = &encryptedKey
 	}
@@ -156,12 +216,5 @@ func (s *SettingsService) UpdateUserSettings(userID uuid.UUID, req *UpdateSettin
 		settings.S3PurgeLocal = *req.S3PurgeLocal
 	}
 
-	if err := s.repo.UpdateUserSettings(settings); err != nil {
-		return nil, err
-	}
-
-	// Remove sensitive data before returning
-	settings.SMTPPassword = nil
-	settings.S3SecretKey = nil
-	return settings, nil
+	return nil
 }

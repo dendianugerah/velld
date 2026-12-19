@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a problem that does not involve a security vulnerability.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report suspected vulnerabilities [privately](https://github.com/dendianugerah/velld/security/advisories/new), not here.
+        Before posting, redact secrets, connection strings, private hostnames and URLs, and customer data from text, logs, and screenshots. Do not attach `.env`, SQLite metadata, or database dumps.
+  - type: input
+    id: version
+    attributes:
+      label: Velld version
+      description: Image tag or digest, or Git ref for a source build.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Install method, OS, and database engine and version, if relevant.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you expect? What happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant error or logs
+      description: Share only the lines needed to explain the issue, with sensitive values redacted.

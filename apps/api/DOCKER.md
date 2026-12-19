@@ -1,85 +1,51 @@
-# Velld API Docker Images
+# Velld API images
 
-This directory contains multiple Dockerfile configurations for different database setups.
+The root Compose file builds `apps/api/Dockerfile`. All API variants support SQLite and Cloudflare D1 without external database tools. For PostgreSQL, MySQL/MariaDB, and MongoDB, pick an image that bundles the matching clients.
 
-## Available Dockerfiles
+## Image support matrix
 
-### `Dockerfile` (Default - All Databases)
-Includes PostgreSQL, MySQL, and MongoDB clients. Use this if you need to backup multiple database types.
+| Dockerfile | PostgreSQL | MySQL / MariaDB | MongoDB | Distribution |
+| --- | --- | --- | --- | --- |
+| `Dockerfile` | PostgreSQL 18 clients | Alpine MariaDB clients + MySQL 8.0 `mysqlbinlog` | MongoDB Database Tools 100.20.1 | `ghcr.io/dendianugerah/velld/api`: Linux amd64 and arm64 |
+| `Dockerfile.postgres` | PostgreSQL 18 clients | — | — | Source build only; amd64 smoke test in CI |
+| `Dockerfile.mysql` | — | Alpine MariaDB clients + MySQL 8.0 `mysqlbinlog` | — | Source build only; amd64 smoke test in CI |
+| `Dockerfile.mongo` | — | — | MongoDB Database Tools 100.20.1 | Source build only; amd64 smoke test in CI |
 
-**Size:** ~120MB  
-**Includes:** postgresql-client, mysql-client, mongodb-tools
+- PostgreSQL tools (`pg_dump`, `pg_restore`, `psql`, `pg_basebackup`) come from Alpine's `postgresql18-client` package. MariaDB tools (`mariadb`, `mariadb-dump` and their MySQL-named aliases) come from Alpine's `mariadb-client` package (11.8 at the time of writing). Alpine package patch versions can change with rebuilds.
+- `mysqlbinlog` comes from Ubuntu 22.04's `mysql-server-core-8.0` package. `mongodump` and `mongorestore` come from the pinned `mongo:8.0.38` image; the tools have their own version, independent of the server.
+
+The [release workflow](../../.github/workflows/docker-publish.yml) publishes the full API and the web image to GHCR. Prebuilt Compose uses the same `VELLD_VERSION` tag for both: `latest` tracks the default branch (`main`), and release tags use the version without the leading `v` (with major/minor aliases where generated). Published builds also get branch tags where applicable and a `sha-<short-commit>` tag. Pull requests build without pushing. The three engine-specific variants are built and smoke-tested in CI, but are not published to GHCR.
+
+Build from this directory:
 
 ```bash
 docker build -t velld-api .
+docker build -f Dockerfile.postgres -t velld-api-postgres .
 ```
 
-### `Dockerfile.postgres` (PostgreSQL Only)
-Lightweight image with only PostgreSQL client.
+To change the source-build Compose image, set `services.api.build.dockerfile` in the root `docker-compose.yml`. The prebuilt Compose file pulls GHCR images instead.
 
-**Size:** ~70MB  
-**Includes:** postgresql-client only
+Database-specific images only bundle the listed clients. Use the full image for mixed engines. Velld's MySQL commands use MariaDB client flags; Oracle MySQL clients are not a drop-in replacement.
+
+## Runtime
+
+Configure required secrets and admin credentials using the [root setup guide](../../README.md#quick-start). Keep SQLite (`/app/data`) and backups (`/app/backups`) in persistent volumes.
+
+The optional root `docker-compose.discovery.yml` mounts `/var/run/docker.sock` and adds the host gateway. It enables discovery, native-engine restore checks, and disposable recovery containers. The API talks to the Docker Engine API, not a Docker CLI. Socket access grants control of the host's Docker daemon.
+
+## Tests
+
+From this directory, with the Go version in `go.mod` and a C compiler:
 
 ```bash
-docker build -f Dockerfile.postgres -t velld-api .
+go vet ./...
+go test ./...
 ```
 
-### `Dockerfile.mysql` (MySQL Only)
-Lightweight image with only MySQL client.
-
-**Size:** ~65MB  
-**Includes:** mysql-client only
+Integration tests also require Docker, PostgreSQL 14–16 client tools, MariaDB's `mysqldump`/`mysql`, and `mongodump`/`mongorestore`:
 
 ```bash
-docker build -f Dockerfile.mysql -t velld-api .
+go test -v -count=1 -tags integration -run '^TestDocker' ./internal/backup
 ```
 
-### `Dockerfile.mongo` (MongoDB Only)
-Lightweight image with only MongoDB tools.
-
-**Size:** ~80MB  
-**Includes:** mongodb-tools only
-
-```bash
-docker build -f Dockerfile.mongo -t velld-api .
-```
-
-## Usage with Docker Compose
-
-To use a specific Dockerfile, update your `docker-compose.yml`:
-
-```yaml
-services:
-  api:
-    build:
-      context: ./apps/api
-      dockerfile: Dockerfile.postgres  # Change this to your preferred Dockerfile
-    ports:
-      - "8080:8080"
-    # ...rest of configuration
-```
-
-## Choosing the Right Dockerfile
-
-| Database(s) You Need | Dockerfile to Use | Image Size |
-|---------------------|-------------------|------------|
-| PostgreSQL only | `Dockerfile.postgres` | ~70MB |
-| MySQL only | `Dockerfile.mysql` | ~65MB |
-| MongoDB only | `Dockerfile.mongo` | ~80MB |
-| Multiple types | `Dockerfile` (default) | ~120MB |
-
-## Security Benefits
-
-Using database-specific Dockerfiles:
-- ✅ Smaller attack surface (fewer tools installed)
-- ✅ Faster builds and deployments
-- ✅ Reduced image size
-- ✅ Only install what you actually need
-
-## Development
-
-All Dockerfiles use multi-stage builds:
-1. **Builder stage:** Compiles the Go application with CGO enabled (for SQLite support)
-2. **Runtime stage:** Minimal Alpine Linux with only necessary database clients
-
-This keeps the final image as small and secure as possible.
+The suite starts and removes disposable containers on Docker-assigned loopback ports. It fails if Docker or required clients are unavailable.

@@ -3,10 +3,8 @@ package common
 import (
 	"encoding/hex"
 	"fmt"
-	"log"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/joho/godotenv"
 )
@@ -16,74 +14,71 @@ type Secrets struct {
 	EncryptionKey           string
 	AdminUsernameCredential string
 	AdminPasswordCredential string
-	IsAllowSignup           bool
 }
 
-var once sync.Once
-var instance *Secrets
-
-func GetSecrets() *Secrets {
-	once.Do(func() {
-		instance = loadSecrets()
-	})
-	return instance
-}
-
-func loadSecrets() *Secrets {
+func LoadSecrets() (Secrets, error) {
 	_ = godotenv.Load("../../.env")
 	_ = godotenv.Load(".env")
+	return secretsFromEnv(os.Getenv)
+}
 
-	jwtSecret, err := getRequiredSecret("JWT_SECRET")
-	if err != nil {
-		log.Fatal(err)
+func secretsFromEnv(getenv func(string) string) (Secrets, error) {
+	jwtSecret := strings.TrimSpace(getenv("JWT_SECRET"))
+	if err := validateSecret("JWT_SECRET", jwtSecret); err != nil {
+		return Secrets{}, err
+	}
+	if jwtSecret == "your-super-secret-jwt-key-here-use-openssl-rand-hex-32" || len(jwtSecret) < 32 {
+		return Secrets{}, fmt.Errorf("JWT_SECRET must be a non-sample secret of at least 32 bytes; generate one with openssl rand -hex 32")
 	}
 
-	encryptionKey, err := getRequiredSecret("ENCRYPTION_KEY")
-	if err != nil {
-		log.Fatal(err)
+	encryptionKey := strings.TrimSpace(getenv("ENCRYPTION_KEY"))
+	if err := validateSecret("ENCRYPTION_KEY", encryptionKey); err != nil {
+		return Secrets{}, err
 	}
-
 	if err := validateEncryptionKey(encryptionKey); err != nil {
-		log.Fatal(err)
+		return Secrets{}, err
 	}
 
-	// Optional admin credentials (for initial setup)
-	adminUsernameCredential := os.Getenv("ADMIN_USERNAME_CREDENTIAL")
-	adminPasswordCredential := os.Getenv("ADMIN_PASSWORD_CREDENTIAL")
-
-	isAllowSignup := getWithDefault("ALLOW_REGISTER", "true")
-
-	return &Secrets{
+	secrets := Secrets{
 		JWTSecret:               jwtSecret,
 		EncryptionKey:           encryptionKey,
-		AdminUsernameCredential: adminUsernameCredential,
-		AdminPasswordCredential: adminPasswordCredential,
-		IsAllowSignup:           strings.ToLower(isAllowSignup) == "true",
+		AdminUsernameCredential: getenv("ADMIN_USERNAME_CREDENTIAL"),
+		AdminPasswordCredential: getenv("ADMIN_PASSWORD_CREDENTIAL"),
 	}
+	return secrets, ValidateAdminCredentials(secrets.AdminUsernameCredential, secrets.AdminPasswordCredential)
 }
 
-func getRequiredSecret(envVar string) (string, error) {
-	secret := strings.TrimSpace(os.Getenv(envVar))
-	if secret == "" {
-		return "", fmt.Errorf("[ERROR] %s is required but not set. Please set it in your environment or .env file", envVar)
+func ValidateAdminCredentials(username, password string) error {
+	if username != "" {
+		if err := validateSecret("ADMIN_USERNAME_CREDENTIAL", username); err != nil {
+			return err
+		}
+		if strings.TrimSpace(username) == "your-super-username-admin" {
+			return fmt.Errorf("ADMIN_USERNAME_CREDENTIAL must not use the shipped sample")
+		}
 	}
-
-	if strings.HasPrefix(secret, "$(") && strings.HasSuffix(secret, ")") {
-		return "", fmt.Errorf("[ERROR] %s appears to be a shell command: %s\n"+
-			"Shell commands in .env files are not executed.\n"+
-			"Please run the command manually and paste the output:\n"+
-			"  Example: openssl rand -hex 32", envVar, secret)
+	if password != "" {
+		if err := validateSecret("ADMIN_PASSWORD_CREDENTIAL", password); err != nil {
+			return err
+		}
+		if strings.TrimSpace(password) == "your-super-password-admin" {
+			return fmt.Errorf("ADMIN_PASSWORD_CREDENTIAL must not use the shipped sample")
+		}
+		if len(password) > 72 {
+			return fmt.Errorf("ADMIN_PASSWORD_CREDENTIAL must be at most 72 bytes")
+		}
 	}
-
-	return secret, nil
+	return nil
 }
 
-func getWithDefault(envVar, defaultValue string) string {
-	value := strings.TrimSpace(os.Getenv(envVar))
-	if value == "" {
-		return defaultValue
+func validateSecret(name, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s is required but not set", name)
 	}
-	return value
+	if strings.Contains(value, "$(") || strings.ContainsRune(value, '`') {
+		return fmt.Errorf("%s must be a value, not a shell command", name)
+	}
+	return nil
 }
 
 func validateEncryptionKey(key string) error {
@@ -94,11 +89,8 @@ func validateEncryptionKey(key string) error {
 			"Generate a valid key with: openssl rand -hex 32", len(key))
 	}
 
-	_, err := hex.DecodeString(key)
-	if err != nil {
-		return fmt.Errorf("[ERROR] ENCRYPTION_KEY must be a valid hexadecimal string.\n"+
-			"Generate a valid key with: openssl rand -hex 32\n"+
-			"Error: %v", err)
+	if _, err := hex.DecodeString(key); err != nil {
+		return fmt.Errorf("ENCRYPTION_KEY must be hexadecimal; generate one with openssl rand -hex 32")
 	}
 
 	return nil

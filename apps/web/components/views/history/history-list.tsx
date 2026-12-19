@@ -1,447 +1,274 @@
 "use client";
 
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Database, Download, History, GitCompare, RefreshCw, RotateCcw, Cloud, Trash2 } from "lucide-react";
-import { formatDistanceToNow, parseISO, subDays, isAfter } from "date-fns";
+import { useEffect } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { format, formatDistanceToNow, parseISO } from "date-fns";
+import { ChevronRight, Download, X } from "lucide-react";
+import { Surface } from "@/components/ui/surface";
 import { useBackup } from "@/hooks/use-backup";
-import { BackupList } from "@/types/backup";
-import { statusColors } from "@/types/base";
-import { HistoryListSkeleton } from "@/components/ui/skeleton/history-list";
-import { calculateDuration, formatSize } from "@/lib/helper";
-import { HistoryFilters } from "./history-filters";
-import { CustomPagination } from "@/components/ui/custom-pagination";
-import { useNotifications } from '@/hooks/use-notifications';
-import { NotificationSidebar } from "./notification-sidebar";
-import { BackupCompareDialog } from "./backup-compare-dialog";
-import { RestoreDialog } from "./restore-dialog";
-import { BackupDetailsSheet } from "./backup-details-sheet";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
+import { useConnections } from "@/hooks/use-connections";
+import { backupDatabaseName } from "@/lib/backup-display";
+import { formatSize } from "@/lib/helper";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { useState, useMemo } from "react";
-import { useIsFetching } from "@tanstack/react-query";
+  BackupStatus,
+  RestoreCheckStatus,
+} from "@/components/ui/backup-status";
+import { CustomPagination } from "@/components/ui/custom-pagination";
+import { HistoryFilters } from "./history-filters";
+import { DatabaseMark } from "@/components/ui/database-mark";
+import { BackupIllustration } from "@/components/ui/backup-illustration";
 
 export function HistoryList() {
-  const { backups, isLoading, pagination, page, setPage, downloadBackupFile, isDownloading, search, setSearch, deleteBackupById, isDeleting } = useBackup();
-  const { notifications, isLoading: isLoadingNotifications, markNotificationsAsRead } = useNotifications();
-  const [compareDialogOpen, setCompareDialogOpen] = useState(false);
-  const [selectedBackupForCompare, setSelectedBackupForCompare] = useState<BackupList | undefined>();
-  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
-  const [selectedBackupForRestore, setSelectedBackupForRestore] = useState<BackupList | null>(null);
-  const [detailsSheetOpen, setDetailsSheetOpen] = useState(false);
-  const [selectedBackupForDetails, setSelectedBackupForDetails] = useState<BackupList | null>(null);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [selectedBackupForDelete, setSelectedBackupForDelete] = useState<BackupList | null>(null);
-  const isFetchingBackups = useIsFetching({ queryKey: ['backups'] });
-  
-  const [dateRange, setDateRange] = useState("all");
-  const [status, setStatus] = useState("all");
-  const [databaseType, setDatabaseType] = useState("all");
+  const query = useSearchParams();
+  const search = query.get("search") || "";
+  const date = query.get("date") || "all";
+  const status = query.get("status") || "all";
+  const engine = query.get("engine") || "all";
+  const verification = query.get("verification") || "all";
+  const connectionId = query.get("connection_id") || "";
+  const page = Math.max(1, Number(query.get("page")) || 1);
+  const {
+    backups,
+    invalidRows,
+    pagination,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+    isPlaceholderData,
+    downloadBackupFile,
+    isDownloading,
+    downloadingBackupId,
+  } = useBackup({
+    page,
+    search,
+    date,
+    status,
+    engine,
+    verification,
+    connection_id: connectionId,
+  });
+  const { connections } = useConnections();
+  const connection = connections?.find((item) => item.id === connectionId);
+  const active = !!(
+    search ||
+    date !== "all" ||
+    status !== "all" ||
+    engine !== "all" ||
+    verification !== "all" ||
+    connectionId
+  );
 
-  const totalPages = pagination?.total_pages || 1;
-
-  const handleCompare = (backup?: BackupList) => {
-    if (backup) {
-      setSelectedBackupForCompare(backup);
-    } else if (filteredBackups && filteredBackups.length > 0) {
-      setSelectedBackupForCompare(filteredBackups[0]);
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(query.toString());
+    if (value && value !== "all") next.set(key, value);
+    else next.delete(key);
+    if (key !== "page") next.delete("page");
+    window.history[key === "search" ? "replaceState" : "pushState"](
+      null,
+      "",
+      `/history${next.size ? `?${next}` : ""}`,
+    );
+  }
+  useEffect(() => {
+    if (
+      !isFetching &&
+      !error &&
+      pagination &&
+      page > Math.max(1, pagination.total_pages)
+    ) {
+      const next = new URLSearchParams(query.toString());
+      next.delete("page");
+      window.history.replaceState(
+        null,
+        "",
+        `/history${next.size ? `?${next}` : ""}`,
+      );
     }
-    setCompareDialogOpen(true);
-  };
-
-  const handleRestore = (backup: BackupList) => {
-    setSelectedBackupForRestore(backup);
-    setRestoreDialogOpen(true);
-  };
-
-  const handleDelete = (backup: BackupList) => {
-    setSelectedBackupForDelete(backup);
-    setDeleteDialogOpen(true);
-  };
-
-  const confirmDelete = () => {
-    if (!selectedBackupForDelete) return;
-    deleteBackupById(selectedBackupForDelete.id, {
-      onSuccess: () => {
-        setDeleteDialogOpen(false);
-        setSelectedBackupForDelete(null);
-      },
-    });
-  };
-
-  const handleResetFilters = () => {
-    setSearch("");
-    setDateRange("all");
-    setStatus("all");
-    setDatabaseType("all");
-  };
-
-  const filteredBackups = useMemo(() => {
-    if (!backups) return [];
-
-    return backups.filter((backup) => {
-      const searchLower = search.toLowerCase();
-      const matchesSearch = !search || 
-        backup.path.toLowerCase().includes(searchLower) ||
-        backup.database_type.toLowerCase().includes(searchLower);
-
-      let matchesDateRange = true;
-      if (dateRange !== "all") {
-        const backupDate = parseISO(backup.created_at);
-        const now = new Date();
-        
-        switch (dateRange) {
-          case "24hours":
-            matchesDateRange = isAfter(backupDate, subDays(now, 1));
-            break;
-          case "7days":
-            matchesDateRange = isAfter(backupDate, subDays(now, 7));
-            break;
-          case "30days":
-            matchesDateRange = isAfter(backupDate, subDays(now, 30));
-            break;
-        }
-      }
-
-      const matchesStatus = status === "all" || backup.status.toLowerCase() === status.toLowerCase();
-      const matchesDatabaseType = databaseType === "all" || backup.database_type.toLowerCase() === databaseType.toLowerCase();
-
-      return matchesSearch && matchesDateRange && matchesStatus && matchesDatabaseType;
-    });
-  }, [backups, search, dateRange, status, databaseType]);
+  }, [page, pagination, isFetching, error, query]);
 
   return (
-    <Card className="col-span-3 bg-card border">
-      <div className="flex flex-col h-full">
-        <div className="p-4 sm:p-6 border-b">
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h3 className="text-lg font-semibold">Recent Backups</h3>
-              {isFetchingBackups > 0 && !isLoading && (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <RefreshCw className="h-3 w-3 animate-spin" />
-                  <span>Updating...</span>
-                </div>
-              )}
-            </div>
-            <HistoryFilters 
-              onCompare={filteredBackups && filteredBackups.length > 1 ? () => handleCompare() : undefined}
-              search={search}
-              onSearchChange={setSearch}
-              dateRange={dateRange}
-              onDateRangeChange={setDateRange}
-              status={status}
-              onStatusChange={setStatus}
-              databaseType={databaseType}
-              onDatabaseTypeChange={setDatabaseType}
-              onReset={handleResetFilters}
-              isLoading={isLoading}
-            />
-          </div>
+    <div className="space-y-5">
+      <HistoryFilters
+        search={search}
+        onSearchChange={(value) => change("search", value)}
+        dateRange={date}
+        onDateRangeChange={(value) => change("date", value)}
+        status={status}
+        onStatusChange={(value) => change("status", value)}
+        databaseType={engine}
+        onDatabaseTypeChange={(value) => change("engine", value)}
+        verification={verification}
+        onVerificationChange={(value) => change("verification", value)}
+        active={active}
+        onReset={() => window.history.pushState(null, "", "/history")}
+      />
+      {connectionId && (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Remove connection filter: ${connection?.name || "Selected connection"}`}
+          onClick={() => change("connection_id", "")}
+        >
+          <span className="max-w-52 truncate">
+            {connection?.name || "Selected connection"}
+          </span>
+          <X aria-hidden="true" />
+        </Button>
+      )}
+      <Surface className="data-surface">
+        <div className="table-heading hidden grid-cols-[minmax(0,1fr)_94px_130px_150px] gap-4 border-b px-5 py-3 xl:grid">
+          <span>Database</span>
+          <span>Backup status</span>
+          <span>Restore check</span>
+          <span>Size / storage</span>
         </div>
-        <div className="flex flex-col lg:flex-row p-4 sm:p-6 gap-4 flex-1">
-          <div className="flex-1 flex flex-col min-w-0">
-            <div className="flex-1 space-y-4">
-              {isLoading ? (
-                <HistoryListSkeleton />
-              ) : filteredBackups && filteredBackups.length > 0 ? (
-                <>
-                  {filteredBackups.map((item: BackupList) => (
-                    <div
-                      key={item.id}
-                      className="p-4 rounded-lg bg-background/50 hover:bg-background/60 transition-colors border"
-                    >
-                      {/* Mobile Layout */}
-                      <div className="flex md:hidden flex-col gap-3">
-                        <div className="flex items-start gap-3">
-                          <div className="p-2 rounded-md bg-primary/10 shrink-0">
-                            <Database className="h-5 w-5 text-primary" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h4 className="font-medium truncate">{item.path.split('\\').pop()}</h4>
-                            <div className="flex items-center gap-2 mt-1 flex-wrap">
-                              <Badge variant="secondary" className="text-xs">
-                                {item.database_type}
-                              </Badge>
-                              <Badge
-                                variant="secondary"
-                                className={statusColors[item.status as keyof typeof statusColors]}
-                              >
-                                {item.status}
-                              </Badge>
-                              {item.s3_object_key && (
-                                <Badge variant="secondary" className="text-xs bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
-                                  <Cloud className="h-3 w-3 mr-1" />
-                                  S3
-                                </Badge>
-                              )}
-                            </div>
-                            <p className="text-xs text-muted-foreground mt-2">
-                              {formatDistanceToNow(parseISO(item.created_at), { addSuffix: true })}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {formatSize(item.size)} • {calculateDuration(item.started_time, item.completed_time)}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex flex-col gap-2">
-                          <div className="flex gap-2">
-                            <Button 
-                              variant="outline" 
-                              size="sm"
-                              onClick={() => handleRestore(item)}
-                              className="flex-1"
-                            >
-                              <RotateCcw className="h-4 w-4 mr-1" />
-                              Restore
-                            </Button>
-                            <Button 
-                              variant="outline" 
-                              size="sm" 
-                              onClick={() => downloadBackupFile({ id: item.id, path: item.path })}
-                              disabled={isDownloading}
-                              className="flex-1"
-                            >
-                              <Download className="h-4 w-4 mr-1" />
-                              Download
-                            </Button>
-                          </div>
-                          <Button 
-                            variant="outline" 
-                            size="sm"
-                            onClick={() => handleCompare(item)}
-                            className="w-full"
-                          >
-                            <GitCompare className="h-4 w-4 mr-1" />
-                            Compare with Another
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleDelete(item)}
-                            className="w-full text-destructive hover:text-destructive"
-                          >
-                            <Trash2 className="h-4 w-4 mr-1" />
-                            Delete
-                          </Button>
-                        </div>
-                      </div>
-
-                      {/* Desktop Layout */}
-                      <div className="hidden md:flex items-center justify-between">
-                        <div className="flex items-center space-x-4 min-w-0 flex-1">
-                          <div className="p-2 rounded-md bg-primary/10 shrink-0">
-                            <Database className="h-5 w-5 text-primary" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center space-x-2">
-                              <h4 className="font-medium truncate">{item.path.split('\\').pop()}</h4>
-                              <Badge variant="secondary" className="text-xs shrink-0">
-                                {item.database_type}
-                              </Badge>
-                              {item.s3_object_key && (
-                                <Badge variant="secondary" className="text-xs shrink-0 bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
-                                  <Cloud className="h-3 w-3 mr-1" />
-                                  S3
-                                </Badge>
-                              )}
-                            </div>
-                            <p className="text-sm text-muted-foreground mt-1">
-                              {formatDistanceToNow(parseISO(item.created_at), { addSuffix: true })} | {formatSize(item.size)}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center space-x-4 shrink-0">
-                          <div className="text-right">
-                            <Badge
-                              variant="secondary"
-                              className={statusColors[item.status as keyof typeof statusColors]}
-                            >
-                              {item.status}
-                            </Badge>
-                            <p className="text-sm text-muted-foreground mt-1">
-                              {calculateDuration(item.started_time, item.completed_time)}
-                            </p>
-                          </div>
-                          <div className="flex space-x-2">
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() => handleRestore(item)}
-                                    >
-                                    <RotateCcw className="h-4 w-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p className="text-xs">Restore this backup</p>
-                                </TooltipContent>
-                              </Tooltip>
-
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() => handleCompare(item)}
-                                    >
-                                    <GitCompare className="h-4 w-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p className="text-xs">Compare with another backup</p>
-                                </TooltipContent>
-                              </Tooltip>
-
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() => downloadBackupFile({ id: item.id, path: item.path })}
-                                    disabled={isDownloading}
-                                    >
-                                    <Download className="h-4 w-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p className="text-xs">Download backup</p>
-                                </TooltipContent>
-                              </Tooltip>
-
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() => handleDelete(item)}
-                                    className="text-destructive hover:text-destructive"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p className="text-xs">Delete backup</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                          </div>
-                        </div>
-                      </div>
+        <div
+          aria-busy={isFetching}
+          className={isPlaceholderData ? "opacity-50" : ""}
+        >
+          {!error && invalidRows > 0 && (
+            <p className="border-b px-4 py-4 text-sm text-muted-foreground">
+              {invalidRows === 1
+                ? "One backup couldn’t be displayed."
+                : `${invalidRows} backups couldn’t be displayed.`}
+            </p>
+          )}
+          {isLoading ? (
+            <div className="space-y-5 p-5">
+              <Skeleton className="h-14 w-full" />
+              <Skeleton className="h-14 w-full" />
+              <Skeleton className="h-14 w-full" />
+            </div>
+          ) : error ? (
+            <div role="alert" className="space-y-3 p-6">
+              <p className="text-sm">Couldn’t load backup history.</p>
+              <Button variant="outline" size="sm" onClick={() => refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : backups?.length ? (
+            backups.map((backup) => {
+              const created = parseISO(backup.created_at);
+              const filename =
+                backup.path.split(/[\\/]/).pop() || "Backup file";
+              const connectionName =
+                backup.database_type === "sqlite" &&
+                backup.connection_name === backup.database_name
+                  ? "SQLite"
+                  : backup.connection_name;
+              const href = `/history/${encodeURIComponent(backup.id)}?${new URLSearchParams({ from: query.toString() })}`;
+              return (
+                <div
+                  key={backup.id}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3 border-b px-4 py-4 last:border-b-0 sm:px-5 xl:grid-cols-[minmax(0,1fr)_94px_130px_150px] xl:items-center"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <DatabaseMark type={backup.database_type} small />
+                    <div className="min-w-0">
+                      <Link
+                        href={href}
+                        className="group inline-flex max-w-full items-center gap-1.5 rounded-sm text-[13px] font-medium hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <span className="truncate">
+                          {backupDatabaseName(backup) ||
+                            backup.connection_name ||
+                            "Database backup"}
+                        </span>
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary"
+                        />
+                      </Link>
+                      <p className="mt-1 break-words text-[11px] text-muted-foreground">
+                        {connectionName || backup.database_type} ·{" "}
+                        <time
+                          dateTime={backup.created_at}
+                          title={format(created, "PPpp")}
+                        >
+                          {formatDistanceToNow(created, { addSuffix: true })}
+                        </time>
+                      </p>
                     </div>
-                  ))}
-                </>
-              ) : (
-                <EmptyState
-                  icon={History}
-                  title="No backup history"
-                  description="Your backup history will appear here once you start creating backups."
-                  variant="minimal"
-                />
+                  </div>
+                  <div className="flex flex-col items-end gap-2 xl:items-start">
+                    <span className="sr-only">Backup status: </span>
+                    <BackupStatus status={backup.status} />
+                    <div className="xl:hidden">
+                      <RestoreCheckStatus
+                        status={backup.verification_status || "skipped"}
+                      />
+                    </div>
+                  </div>
+                  <div className="hidden xl:block">
+                    <RestoreCheckStatus
+                      status={backup.verification_status || "skipped"}
+                    />
+                  </div>
+                  <div className="col-span-2 flex min-h-9 items-center justify-between gap-2 border-t pt-2 xl:col-span-1 xl:border-0 xl:pt-0">
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {formatSize(backup.size)}
+                      <span className="ms-2 xl:ms-0 xl:mt-1 xl:block">
+                        {backup.s3_object_key ? "Object storage" : "Local"}
+                      </span>
+                    </p>
+                    {backup.status === "completed" && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-9 shrink-0"
+                        aria-label={`Download ${filename}`}
+                        title="Download backup"
+                        disabled={isDownloading}
+                        loading={
+                          isDownloading && downloadingBackupId === backup.id
+                        }
+                        onClick={() => downloadBackupFile(backup)}
+                      >
+                        <Download aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          ) : invalidRows === 0 ? (
+            <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+              <BackupIllustration className="mb-1 w-[160px] max-w-full" />
+              <h2 className="text-xl font-semibold tracking-tight">
+                {active ? "No matching backups" : "No backups yet"}
+              </h2>
+              {!active && (
+                <Link
+                  href="/connections"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  Go to Connections
+                </Link>
               )}
             </div>
-            
-            {pagination && filteredBackups && filteredBackups.length > 0 && (
-              <div className="pt-4 sm:pt-6 flex justify-center sm:justify-end border-t mt-4">
-                <CustomPagination
-                  currentPage={page}
-                  totalPages={totalPages}
-                  onPageChange={setPage}
-                />
-              </div>
-            )}
-          </div>
-
-          <NotificationSidebar 
-            notifications={notifications}
-            isLoading={isLoadingNotifications}
-            onMarkAsRead={markNotificationsAsRead}
-            onNotificationClick={(notification) => {
-              // For failed backups, create a backup object from notification metadata
-              // since failed backups don't exist in the database
-              if (notification.metadata) {
-                const failedBackup: BackupList = {
-                  id: notification.id,
-                  connection_id: notification.metadata.connection_id || '',
-                  database_name: notification.metadata.database_name || '',
-                  database_type: notification.metadata.database_type || '',
-                  path: '',
-                  size: 0,
-                  status: 'failed',
-                  started_time: notification.created_at,
-                  completed_time: notification.created_at,
-                  created_at: notification.created_at,
-                  scheduled_time: '',
-                  updated_at: notification.created_at,
-                };
-                
-                setSelectedBackupForDetails(failedBackup);
-                setDetailsSheetOpen(true);
-              }
-            }}
-          />
+          ) : null}
         </div>
+      </Surface>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <p role="status" className="text-xs text-muted-foreground">
+          {isFetching
+            ? "Updating…"
+            : pagination && pagination.total > 0
+              ? `${pagination.total} ${active ? "matching " : ""}backup${pagination.total === 1 ? "" : "s"}`
+              : ""}
+        </p>
+        {pagination && pagination.total_pages > 1 && (
+          <CustomPagination
+            currentPage={page}
+            totalPages={pagination.total_pages}
+            onPageChange={(value) => change("page", String(value))}
+          />
+        )}
       </div>
-
-      <BackupCompareDialog
-        open={compareDialogOpen}
-        onClose={() => {
-          setCompareDialogOpen(false);
-          setSelectedBackupForCompare(undefined);
-        }}
-        backups={filteredBackups || []}
-        selectedBackup={selectedBackupForCompare}
-      />
-
-      <RestoreDialog
-        backup={selectedBackupForRestore}
-        open={restoreDialogOpen}
-        onOpenChange={setRestoreDialogOpen}
-      />
-
-      <BackupDetailsSheet
-        backup={selectedBackupForDetails}
-        open={detailsSheetOpen}
-        onClose={() => {
-          setDetailsSheetOpen(false);
-          setSelectedBackupForDetails(null);
-        }}
-      />
-
-      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Backup</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete this backup? The file will be removed from local storage
-              {selectedBackupForDelete?.s3_object_key ? " and from S3" : ""}. This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)} disabled={isDeleting}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={confirmDelete}
-              disabled={isDeleting}
-            >
-              {isDeleting ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </Card>
+    </div>
   );
 }

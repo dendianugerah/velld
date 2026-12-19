@@ -1,80 +1,27 @@
 ---
-title: Restore Best Practices
-description: Safe database restoration practices for production environments.
+title: Upgrades and point-in-time recovery
+description: Replace a database container safely or recover to a timestamp.
 ---
 
-# Database Restore Best Practices
+To recover from a completed backup instead, [restore it to a separate database](/docs/restore).
 
-## The Rule
+## Safe upgrades
 
-**Always restore to an empty database.** This prevents conflicts, ensures atomic operations, and allows safe rollback.
+Use **Connections → connection → Recovery → Safe upgrades** for a database container that Velld can match on its Docker daemon. Choose a different supported image for that engine, such as `postgres:18` for a supported PostgreSQL container running `postgres:17`.
 
-## Why
+Plan downtime and stop application writes **before** the operation. It snapshots the database before stopping the original container, restores into a replacement, and checks container health plus object and record counts. If replacement or verification fails, Velld attempts to restart the original and reports whether rollback was verified. Check the result and smoke-test the application before resuming writes. Keep an independent backup; these checks don't prove the whole application or cluster was migrated.
 
-Restoring to a database with existing tables causes:
-- Schema conflicts and partial restores
-- Data corruption from mixed sources
-- Foreign key violations
+## Point-in-time recovery
 
-An empty database guarantees the restore either fully succeeds or fully fails—no mixed states.
+PITR uses a baseline and database logs, not the ordinary scheduled dumps. It supports PostgreSQL and MySQL. Set the connection's database name first.
 
----
+- **PostgreSQL 13+:** Use a primary with WAL archiving enabled, no custom tablespaces, and credentials allowed to run `pg_basebackup`. Configure `archive_command` on the source to preserve the WAL files in the connection's own directory. Mount the archive root into the API and set `VELLD_PITR_WAL_DIR` to that mount. If it is `/wal`, Velld reads `/wal/<connection-id>`. Keep the segments needed from the baseline through your target.
+- **MySQL:** Use InnoDB tables and uncompressed row-based binary logging (`log_bin=ON`, `binlog_format=ROW`, `binlog_transaction_compression=OFF`). Give the connection access to read binary logs and archive them before the source purges them.
 
-## How to Restore Safely
+Open **Connections → connection → Recovery → Point-in-time recovery**:
 
-### Development
+1. Choose **Create baseline**. For MySQL, use **Archive new logs** to extend coverage.
+2. Choose a past local timestamp at or after the baseline. MySQL restores to before the selected second.
+3. Choose **Restore copy**. Docker is required. The **unmasked** copy runs on the Docker host with temporary credentials and expires after 24 hours. The source is unchanged.
 
-```bash
-DROP DATABASE myapp_dev;
-CREATE DATABASE myapp_dev;
-# Restore via Velld: https://velld.vercel.app
-```
-
-### Production
-
-```bash
-# 1. Create new empty database
-CREATE DATABASE myapp_production_new;
-
-# 2. Restore to new database (via Velld)
-
-# 3. Test thoroughly
-
-# 4. Switch application connection string
-
-# 5. Drop old database after verification
-DROP DATABASE myapp_production;
-```
-
-**Why Blue-Green:**
-- Zero downtime
-- Safe rollback (just switch back)
-- Production data untouched until verified
-
----
-
-## Troubleshooting
-
-### "Target database must be empty"
-
-Create a new database:
-```sql
-CREATE DATABASE myapp_new;
-```
-
-Then restore to `myapp_new`.
-
-### Application fails after restore
-
-Check:
-- Schema version matches application
-- Database migrations are current
-- User permissions are correct
-
----
-
-## References
-
-- [PostgreSQL Backup Best Practices](https://www.postgresql.org/docs/current/backup-dump.html#BACKUP-DUMP-RESTORE)
-- [MySQL Point-in-Time Recovery](https://dev.mysql.com/doc/refman/8.0/en/point-in-time-recovery.html)
-- [Blue-Green Deployment Pattern](https://martinfowler.com/bliki/BlueGreenDeployment.html)
+Baselines are stored under `.pitr` in Velld's local backups directory, separate from ordinary backup uploads.

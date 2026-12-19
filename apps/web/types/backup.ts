@@ -3,50 +3,23 @@ import { Base } from './base';
 export interface Backup {
   id: string;
   connection_id: string;
+  connection_name?: string;
   database_type: string;
   database_name: string;
-  schedule_id?: string;
+  schedule_id?: string | null;
   size: number;
   status: string;
   path: string;
-  s3_object_key?: string;
-  scheduled_time: string;
+  s3_object_key?: string | null;
   started_time: string;
   completed_time: string;
   created_at: string;
   updated_at: string;
-}
-
-export interface BackupStats {
-  total_backups: number;
-  failed_backups: number;
-  total_size: number;
-  average_duration: number;
-  success_rate: number;
-}
-
-export interface BackupStatsResponse extends Base<BackupStats> {
-  data: BackupStats;
+  verification_status?: "pending" | "passed" | "failed" | "skipped" | null;
+  verification_message?: string | null;
+  verified_at?: string | null;
 }
 
 export type BackupList = Backup;
 
-export type BackupListResponse = Base<BackupList[]>;
-
-export interface DiffChange {
-  type: string;
-  content: string;
-  line_number: number;
-  old_line?: number;
-  new_line?: number;
-}
-
-export interface BackupDiff {
-  added: number;
-  removed: number;
-  modified: number;
-  unchanged: number;
-  changes: DiffChange[];
-}
-
-export type BackupDiffResponse = Base<BackupDiff>;
+export type BackupListResponse = Base<BackupList[]> & { invalidRows: number };

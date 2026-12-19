@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement to Velld.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report suspected vulnerabilities [privately](https://github.com/dendianugerah/velld/security/advisories/new), not here.
+        Use examples without credentials, connection strings, private URLs, or customer data. Check screenshots and other attachments too.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe where your current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would help?
+      description: Describe the behavior you want and any alternatives you tried.
+    validations:
+      required: true

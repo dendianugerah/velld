@@ -1,0 +1,10 @@
+---
+title: Restore check
+description: See whether Velld could restore a backup.
+---
+
+**Supported engines:** PostgreSQL, MySQL, MariaDB, MongoDB, SQLite, and Cloudflare D1.
+
+Velld checks completed backups by restoring them into a disposable database. PostgreSQL, MySQL, MariaDB, and MongoDB require [Docker access](/docs/installation#enable-docker-features). SQLite and D1 checks run without Docker.
+
+Open a backup in **Backup history** to see the result. Failed checks show their error on the page. **Restore not checked** is not a pass. A pass verifies the test restore, not your production target or application.

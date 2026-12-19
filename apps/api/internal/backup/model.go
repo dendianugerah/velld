@@ -13,6 +13,7 @@ type BackupSchedule struct {
 	Enabled        bool       `json:"enabled"`
 	CronSchedule   string     `json:"cron_schedule"`
 	RetentionDays  int        `json:"retention_days"`
+	RetentionCount int        `json:"retention_count"`
 	NextRunTime    *time.Time `json:"next_run_time"`
 	LastBackupTime *time.Time `json:"last_backup_time"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -22,6 +23,10 @@ type BackupSchedule struct {
 // Backup represents a single backup record
 type Backup struct {
 	ID            uuid.UUID  `json:"id"`
+	RunID         *string    `json:"run_id"`
+	DatabaseName  *string    `json:"database_name"`
+	ErrorMessage  *string    `json:"error_message"`
+	RemoteStatus  *string    `json:"remote_status"`
 	ConnectionID  string     `json:"connection_id"`
 	ScheduleID    *string    `json:"schedule_id"`
 	Status        string     `json:"status"`
@@ -32,23 +37,36 @@ type Backup struct {
 	CompletedTime *time.Time `json:"completed_time"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+	BackupVerification
+}
+
+// BackupVerification is the outcome of restoring a backup into a throwaway container.
+type BackupVerification struct {
+	VerificationStatus  *string `json:"verification_status"`
+	VerificationMessage *string `json:"verification_message"`
+	VerifiedAt          *string `json:"verified_at"`
 }
 
 // BackupList represents a backup in list view with additional info
 type BackupList struct {
-	ID            uuid.UUID `json:"id"`
-	ConnectionID  string    `json:"connection_id"`
-	DatabaseType  string    `json:"database_type"`
-	DatabaseName  string    `json:"database_name"`
-	ScheduleID    *string   `json:"schedule_id"`
-	Status        string    `json:"status"`
-	Path          string    `json:"path"`
-	S3ObjectKey   *string   `json:"s3_object_key"`
-	Size          int64     `json:"size"`
-	StartedTime   string    `json:"started_time"`
-	CompletedTime string    `json:"completed_time"`
-	CreatedAt     string    `json:"created_at"`
-	UpdatedAt     string    `json:"updated_at"`
+	ID             uuid.UUID `json:"id"`
+	RunID          *string   `json:"run_id"`
+	ErrorMessage   *string   `json:"error_message"`
+	RemoteStatus   *string   `json:"remote_status"`
+	ConnectionName string    `json:"connection_name"`
+	ConnectionID   string    `json:"connection_id"`
+	DatabaseType   string    `json:"database_type"`
+	DatabaseName   string    `json:"database_name"`
+	ScheduleID     *string   `json:"schedule_id"`
+	Status         string    `json:"status"`
+	Path           string    `json:"path"`
+	S3ObjectKey    *string   `json:"s3_object_key"`
+	Size           int64     `json:"size"`
+	StartedTime    string    `json:"started_time"`
+	CompletedTime  string    `json:"completed_time"`
+	CreatedAt      string    `json:"created_at"`
+	UpdatedAt      string    `json:"updated_at"`
+	BackupVerification
 }
 
 // BackupRequest represents a request to create a backup
@@ -58,18 +76,10 @@ type BackupRequest struct {
 
 // ScheduleBackupRequest represents a request to create a backup schedule
 type ScheduleBackupRequest struct {
-	ConnectionID  string `json:"connection_id"`
-	CronSchedule  string `json:"cron_schedule"`
-	RetentionDays int    `json:"retention_days"`
-}
-
-// BackupStats represents backup statistics
-type BackupStats struct {
-	TotalBackups    int     `json:"total_backups"`
-	FailedBackups   int     `json:"failed_backups"`
-	TotalSize       int64   `json:"total_size"`
-	AverageDuration float64 `json:"average_duration"`
-	SuccessRate     float64 `json:"success_rate"`
+	ConnectionID   string `json:"connection_id"`
+	CronSchedule   string `json:"cron_schedule"`
+	RetentionDays  int    `json:"retention_days"`
+	RetentionCount *int   `json:"retention_count"`
 }
 
 // PaginatedBackupResponse represents a paginated response of backups
@@ -90,13 +100,20 @@ type BackupListRequest struct {
 
 // BackupListOptions represents options for listing backups
 type BackupListOptions struct {
-	UserID uuid.UUID
-	Limit  int
-	Offset int
-	Search string
+	UserID       uuid.UUID
+	Limit        int
+	Offset       int
+	Search       string
+	Status       string
+	DatabaseType string
+	DateFrom     *time.Time
+	Verification string
+	BackupID     string
+	ConnectionID string
 }
 
 type UpdateScheduleRequest struct {
-	CronSchedule  string `json:"cron_schedule"`
-	RetentionDays int    `json:"retention_days"`
+	CronSchedule   string `json:"cron_schedule"`
+	RetentionDays  int    `json:"retention_days"`
+	RetentionCount *int   `json:"retention_count"`
 }

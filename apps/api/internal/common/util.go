@@ -34,19 +34,36 @@ func ParseTime(timeStr string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("could not parse time '%s': %v", timeStr, lastErr)
 }
 
+type AuthClaims struct {
+	jwt.RegisteredClaims
+	UserID   uuid.UUID `json:"user_id"`
+	Username string    `json:"username"`
+}
+
+type authClaimsKey struct{}
+
+func WithAuthClaims(ctx context.Context, claims *AuthClaims) context.Context {
+	return context.WithValue(ctx, authClaimsKey{}, claims)
+}
+
+func GetAuthClaims(ctx context.Context) (*AuthClaims, bool) {
+	claims, ok := ctx.Value(authClaimsKey{}).(*AuthClaims)
+	return claims, ok && claims != nil
+}
+
 func GetUserIDFromContext(ctx context.Context) (uuid.UUID, error) {
-	claims, ok := ctx.Value("user").(jwt.MapClaims)
-	if !ok {
-		return uuid.Nil, fmt.Errorf("invalid user claims")
+	if claims, ok := GetAuthClaims(ctx); ok && claims.UserID != uuid.Nil {
+		return claims.UserID, nil
 	}
 
-	userIDStr := fmt.Sprintf("%v", claims["user_id"])
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid user ID format: %v", err)
+	if claims, ok := ctx.Value("user").(jwt.MapClaims); ok {
+		if id, ok := claims["user_id"].(string); ok {
+			if userID, err := uuid.Parse(id); err == nil && userID != uuid.Nil {
+				return userID, nil
+			}
+		}
 	}
-
-	return userID, nil
+	return uuid.Nil, fmt.Errorf("invalid user ID")
 }
 
 var CommonBinaryPaths = map[string][]string{
